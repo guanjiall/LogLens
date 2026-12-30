@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaults(t *testing.T) {
@@ -13,6 +14,8 @@ func TestLoadDefaults(t *testing.T) {
 		"LOGLENS_SQLITE_PATH",
 		"LOGLENS_LOG_LEVEL",
 		"LOGLENS_ENV",
+		"LOGLENS_QUERY_TIMEOUT",
+		"LOGLENS_MAX_CONCURRENT_QUERIES",
 	} {
 		t.Setenv(key, "")
 	}
@@ -36,6 +39,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Env != DefaultEnv {
 		t.Errorf("Env = %q, want %q", cfg.Env, DefaultEnv)
 	}
+	if cfg.QueryTimeout != DefaultQueryTimeout {
+		t.Errorf("QueryTimeout = %v, want %v", cfg.QueryTimeout, DefaultQueryTimeout)
+	}
+	if cfg.MaxConcurrentQueries != DefaultMaxConcurrentQueries {
+		t.Errorf("MaxConcurrentQueries = %d, want %d", cfg.MaxConcurrentQueries, DefaultMaxConcurrentQueries)
+	}
 }
 
 func TestLoadEnvOverrides(t *testing.T) {
@@ -44,6 +53,8 @@ func TestLoadEnvOverrides(t *testing.T) {
 	t.Setenv("LOGLENS_SQLITE_PATH", "/tmp/loglens-test/app.db")
 	t.Setenv("LOGLENS_LOG_LEVEL", "DEBUG")
 	t.Setenv("LOGLENS_ENV", "production")
+	t.Setenv("LOGLENS_QUERY_TIMEOUT", "15s")
+	t.Setenv("LOGLENS_MAX_CONCURRENT_QUERIES", "32")
 
 	cfg, err := Load()
 	if err != nil {
@@ -63,6 +74,12 @@ func TestLoadEnvOverrides(t *testing.T) {
 	}
 	if cfg.Env != "production" {
 		t.Errorf("Env = %q, want %q", cfg.Env, "production")
+	}
+	if cfg.QueryTimeout != 15*time.Second {
+		t.Errorf("QueryTimeout = %v, want 15s", cfg.QueryTimeout)
+	}
+	if cfg.MaxConcurrentQueries != 32 {
+		t.Errorf("MaxConcurrentQueries = %d, want 32", cfg.MaxConcurrentQueries)
 	}
 }
 
@@ -92,10 +109,45 @@ func TestValidateRejectsInvalidConfig(t *testing.T) {
 		{
 			name: "empty sqlite path",
 			cfg: Config{
-				Addr:            ":8080",
-				VictoriaLogsURL: "http://victorialogs:9428",
-				SQLitePath:      "   ",
-				LogLevel:        "info",
+				Addr:                 ":8080",
+				VictoriaLogsURL:      "http://victorialogs:9428",
+				SQLitePath:           "   ",
+				LogLevel:             "info",
+				QueryTimeout:         DefaultQueryTimeout,
+				MaxConcurrentQueries: DefaultMaxConcurrentQueries,
+			},
+		},
+		{
+			name: "non-positive query timeout",
+			cfg: Config{
+				Addr:                 ":8080",
+				VictoriaLogsURL:      "http://victorialogs:9428",
+				SQLitePath:           "./data/loglens.db",
+				LogLevel:             "info",
+				QueryTimeout:         0,
+				MaxConcurrentQueries: DefaultMaxConcurrentQueries,
+			},
+		},
+		{
+			name: "excessive query timeout",
+			cfg: Config{
+				Addr:                 ":8080",
+				VictoriaLogsURL:      "http://victorialogs:9428",
+				SQLitePath:           "./data/loglens.db",
+				LogLevel:             "info",
+				QueryTimeout:         10 * time.Minute,
+				MaxConcurrentQueries: DefaultMaxConcurrentQueries,
+			},
+		},
+		{
+			name: "invalid max concurrent queries",
+			cfg: Config{
+				Addr:                 ":8080",
+				VictoriaLogsURL:      "http://victorialogs:9428",
+				SQLitePath:           "./data/loglens.db",
+				LogLevel:             "info",
+				QueryTimeout:         DefaultQueryTimeout,
+				MaxConcurrentQueries: 0,
 			},
 		},
 	}

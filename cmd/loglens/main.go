@@ -12,6 +12,8 @@ import (
 
 	"github.com/guanjiall/LogLens/internal/config"
 	"github.com/guanjiall/LogLens/internal/server"
+	"github.com/guanjiall/LogLens/internal/store"
+	"github.com/guanjiall/LogLens/internal/victorialogs"
 	"github.com/guanjiall/LogLens/web"
 )
 
@@ -29,9 +31,29 @@ func main() {
 		os.Exit(1)
 	}
 
+	st, err := store.Open(cfg.SQLitePath)
+	if err != nil {
+		logger.Error("failed to initialize sqlite store", "error", err, "sqlite_path", cfg.SQLitePath)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			logger.Warn("failed to close sqlite store cleanly", "error", err)
+		}
+	}()
+
+	vlClient := victorialogs.NewClient(victorialogs.Options{
+		BaseURL:              cfg.VictoriaLogsURL,
+		QueryTimeout:         cfg.QueryTimeout,
+		MaxConcurrentQueries: cfg.MaxConcurrentQueries,
+	})
+
 	httpServer := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           server.NewHandler(cfg, web.DistFS, logger),
+		Addr: cfg.Addr,
+		Handler: server.NewHandlerWithDeps(cfg, web.DistFS, logger, server.Dependencies{
+			VictoriaLogs: vlClient,
+			Store:        st,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
