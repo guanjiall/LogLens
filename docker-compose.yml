@@ -30,6 +30,11 @@ services:
       LOGLENS_LOG_LEVEL: "${LOGLENS_LOG_LEVEL:-info}"
       LOGLENS_ENV: "${LOGLENS_ENV:-development}"
       LOGLENS_TRUST_PROXY_HEADERS: "${LOGLENS_TRUST_PROXY_HEADERS:-false}"
+      # 初始管理员引导与会话配置：通过宿主机 .env 注入，切勿在此处硬编码生产密码
+      LOGLENS_ADMIN_USERNAME: "${LOGLENS_ADMIN_USERNAME:-}"
+      LOGLENS_ADMIN_PASSWORD: "${LOGLENS_ADMIN_PASSWORD:-}"
+      LOGLENS_SESSION_TTL: "${LOGLENS_SESSION_TTL:-24h}"
+      LOGLENS_COOKIE_SECURE: "${LOGLENS_COOKIE_SECURE:-auto}"
     volumes:
       - loglens-data:/data
     networks:

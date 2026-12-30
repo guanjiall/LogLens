@@ -41,19 +41,43 @@ func newTestHandlerWithTrustProxy(t *testing.T, vlURL string, timeout time.Durat
 		QueryTimeout:         timeout,
 		MaxConcurrentQueries: maxConc,
 		TrustProxyHeaders:    trustProxyHeaders,
+		SessionTTL:           24 * time.Hour,
+		CookieSecure:         "auto",
 	}
 
 	fixedNow := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
-	h := NewHandlerWithDeps(cfg, fstest.MapFS{}, testLogger(), Dependencies{
+	rawHandler := NewHandlerWithDeps(cfg, fstest.MapFS{}, testLogger(), Dependencies{
 		VictoriaLogs: victorialogs.NewClient(victorialogs.Options{
 			BaseURL:              vlURL,
 			QueryTimeout:         timeout,
 			MaxConcurrentQueries: maxConc,
 		}),
-		Store: st,
-		Now:   func() time.Time { return fixedNow },
+		Store:             st,
+		Now:               func() time.Time { return fixedNow },
+		DisableLoginDelay: true,
 	})
-	return h, st
+
+	// 为测试创建真实 SQLite 会话，使检索与分析测试在完整认证 + CSRF 中间件链路下运行。
+	viewer, err := st.GetUserByUsername(context.Background(), store.DefaultLocalViewer)
+	if err != nil || viewer == nil {
+		t.Fatalf("GetUserByUsername(%q): user=%+v err=%v", store.DefaultLocalViewer, viewer, err)
+	}
+	rawToken := "synthetic-test-session-token"
+	if err := st.CreateSession(context.Background(), viewer.ID, HashSessionToken(rawToken), fixedNow, fixedNow.Add(24*time.Hour)); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	sessionCookie := &http.Cookie{Name: sessionCookieName, Value: rawToken}
+
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := r.Cookie(sessionCookieName); err != nil {
+			r.AddCookie(sessionCookie)
+		}
+		if r.Header.Get("Origin") == "" && r.Header.Get("Referer") == "" {
+			r.Header.Set("Origin", "http://"+r.Host)
+		}
+		rawHandler.ServeHTTP(w, r)
+	})
+	return wrapped, st
 }
 
 func TestSearchAPI_ChineseKeywordNormalizationAndAuditLog(t *testing.T) {
@@ -317,7 +341,7 @@ func TestSearchAPI_ErrorStatusMappings(t *testing.T) {
 		}
 	})
 
-	t.Run("403 on unauthorized role when trust proxy headers enabled", func(t *testing.T) {
+	t.Run("spoofed X-LogLens-Role header does not override session role even when trust proxy headers enabled", func(t *testing.T) {
 		vlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
@@ -325,16 +349,17 @@ func TestSearchAPI_ErrorStatusMappings(t *testing.T) {
 
 		h, st := newTestHandlerWithTrustProxy(t, vlSrv.URL, 2*time.Second, 8, true)
 		req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`))
+		req.Header.Set("X-LogLens-User", "spoofed-guest")
 		req.Header.Set("X-LogLens-Role", "guest")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403", rec.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
 		}
 		audits, _ := st.ListAuditLogs(context.Background(), 5)
-		if len(audits) != 1 || audits[0].StatusCode != http.StatusForbidden {
-			t.Errorf("expected forbidden audit log, got %+v", audits)
+		if len(audits) != 1 || audits[0].Actor != store.DefaultLocalViewer || audits[0].ActorRole != store.RoleViewer {
+			t.Errorf("expected real session actor in audit log, got %+v", audits)
 		}
 	})
 
@@ -472,11 +497,11 @@ func TestSearchAPI_TrustProxyHeadersHardening(t *testing.T) {
 		}
 	})
 
-	t.Run("trusted proxy mode honors X-LogLens-User and X-LogLens-Role", func(t *testing.T) {
+	t.Run("trusted proxy mode still ignores spoofed X-LogLens-User and X-LogLens-Role", func(t *testing.T) {
 		h, st := newTestHandlerWithTrustProxy(t, vlSrv.URL, 2*time.Second, 8, true)
 
 		req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`))
-		req.Header.Set("X-LogLens-User", "demo-sre")
+		req.Header.Set("X-LogLens-User", "spoofed-sre")
 		req.Header.Set("X-LogLens-Role", "admin")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -492,40 +517,8 @@ func TestSearchAPI_TrustProxyHeadersHardening(t *testing.T) {
 		if len(audits) != 1 {
 			t.Fatalf("expected 1 audit log, got %d", len(audits))
 		}
-		if audits[0].Actor != "demo-sre" || audits[0].ActorRole != store.RoleAdmin {
-			t.Errorf("audit[0] = (actor=%q, role=%q), want (%q, %q)", audits[0].Actor, audits[0].ActorRole, "demo-sre", store.RoleAdmin)
-		}
-	})
-
-	t.Run("trusted proxy mode returns 403 on invalid X-LogLens-Role", func(t *testing.T) {
-		h, st := newTestHandlerWithTrustProxy(t, vlSrv.URL, 2*time.Second, 8, true)
-
-		searchReq := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`))
-		searchReq.Header.Set("X-LogLens-User", "external-user")
-		searchReq.Header.Set("X-LogLens-Role", "guest")
-		searchRec := httptest.NewRecorder()
-		h.ServeHTTP(searchRec, searchReq)
-
-		if searchRec.Code != http.StatusForbidden {
-			t.Fatalf("POST /api/search status = %d, want 403; body = %s", searchRec.Code, searchRec.Body.String())
-		}
-
-		facetsReq := httptest.NewRequest(http.MethodPost, "/api/search/facets", strings.NewReader(`{}`))
-		facetsReq.Header.Set("X-LogLens-User", "external-user")
-		facetsReq.Header.Set("X-LogLens-Role", "guest")
-		facetsRec := httptest.NewRecorder()
-		h.ServeHTTP(facetsRec, facetsReq)
-
-		if facetsRec.Code != http.StatusForbidden {
-			t.Fatalf("POST /api/search/facets status = %d, want 403; body = %s", facetsRec.Code, facetsRec.Body.String())
-		}
-
-		audits, err := st.ListAuditLogs(context.Background(), 10)
-		if err != nil {
-			t.Fatalf("ListAuditLogs: %v", err)
-		}
-		if len(audits) != 1 || audits[0].StatusCode != http.StatusForbidden || audits[0].Actor != "external-user" || audits[0].ActorRole != "guest" {
-			t.Errorf("unexpected forbidden audit log: %+v", audits)
+		if audits[0].Actor != store.DefaultLocalViewer || audits[0].ActorRole != store.RoleViewer {
+			t.Errorf("audit[0] = (actor=%q, role=%q), want (%q, %q)", audits[0].Actor, audits[0].ActorRole, store.DefaultLocalViewer, store.RoleViewer)
 		}
 	})
 }

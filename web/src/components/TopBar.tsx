@@ -1,22 +1,30 @@
-// 顶部管理栏组件：展示 LogLens 品牌、后端运行环境与健康状态（GET /api/health）以及本地用户标识
+// 顶部管理栏组件：展示 LogLens 品牌、后端运行环境与健康状态（GET /api/health）以及当前认证用户与退出登录操作
 
-import type { HealthResponse } from '../types/api.ts';
+import type { AuthUser, HealthResponse } from '../types/api.ts';
+import { formatRoleLabel } from '../utils/auth.ts';
 
 interface TopBarProps {
   health: HealthResponse | null;
   healthError: string | null;
   healthLoading: boolean;
+  user: AuthUser;
+  loggingOut: boolean;
   onRefreshHealth: () => void;
+  onLogout: () => void;
 }
 
 export function TopBar({
   health,
   healthError,
   healthLoading,
+  user,
+  loggingOut,
   onRefreshHealth,
+  onLogout,
 }: TopBarProps) {
   const isHealthy = health?.status === 'ok' && !healthError;
   const runtimeEnv = health?.env || 'development';
+  const avatarInitial = (user.username.trim()[0] || 'U').toUpperCase();
 
   return (
     <header className="topbar" role="banner">
@@ -62,11 +70,26 @@ export function TopBar({
           </span>
         </button>
 
-        {/* 简洁的本地用户入口徽章（不做多余占位导航标签） */}
-        <div className="topbar-chip user-badge" title="当前本地访问身份">
-          <span className="user-avatar" aria-hidden="true">L</span>
-          <span className="user-name">local-viewer</span>
+        {/* 当前已认证用户信息（用户名 + 角色） */}
+        <div
+          className="topbar-chip user-badge"
+          title={`当前登录用户：${user.username}（${formatRoleLabel(user.role)}）`}
+        >
+          <span className="user-avatar" aria-hidden="true">{avatarInitial}</span>
+          <span className="user-name">{user.username}</span>
+          <span className={`user-role-tag role-${user.role}`}>{user.role}</span>
         </div>
+
+        {/* 退出登录按钮 */}
+        <button
+          type="button"
+          className="topbar-chip logout-btn"
+          onClick={onLogout}
+          disabled={loggingOut}
+          title="退出当前登录会话"
+        >
+          {loggingOut ? '退出中...' : '退出登录'}
+        </button>
       </div>
     </header>
   );

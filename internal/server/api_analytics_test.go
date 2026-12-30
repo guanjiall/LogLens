@@ -385,7 +385,7 @@ func TestAnalyticsAPIs_ErrorMappingsAndTrustProxyHeaders(t *testing.T) {
 		}
 	})
 
-	t.Run("default trust_proxy_headers=false ignores invalid role, true returns 403", func(t *testing.T) {
+	t.Run("spoofed X-LogLens-Role header is ignored regardless of trust_proxy_headers", func(t *testing.T) {
 		vlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			if r.URL.Path == "/select/logsql/hits" {
@@ -410,8 +410,8 @@ func TestAnalyticsAPIs_ErrorMappingsAndTrustProxyHeaders(t *testing.T) {
 			reqTrusted.Header.Set("X-LogLens-Role", "guest")
 			recTrusted := httptest.NewRecorder()
 			hTrusted.ServeHTTP(recTrusted, reqTrusted)
-			if recTrusted.Code != http.StatusForbidden {
-				t.Errorf("%s (trust=true): status = %d, want 403", ep, recTrusted.Code)
+			if recTrusted.Code != http.StatusOK {
+				t.Errorf("%s (trust=true): status = %d, want 200", ep, recTrusted.Code)
 			}
 		}
 	})

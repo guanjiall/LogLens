@@ -8,14 +8,17 @@ import {
   fetchLogs,
   fetchMethodRanking,
   isAbortError,
+  setUnauthorizedHandler,
 } from './api/client.ts';
 import { FilterBar } from './components/FilterBar.tsx';
 import { LogDetailDrawer } from './components/LogDetailDrawer.tsx';
 import { LogTable } from './components/LogTable.tsx';
+import { LoginPage } from './components/LoginPage.tsx';
 import { MethodRankingPanel } from './components/MethodRankingPanel.tsx';
 import { MetricsAndHistogram } from './components/MetricsAndHistogram.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import type {
+  AuthUser,
   FacetsResponse,
   FilterState,
   HealthResponse,
@@ -27,6 +30,13 @@ import type {
   RankingSortBy,
   TimePreset,
 } from './types/api.ts';
+import {
+  applyUnauthorizedReset,
+  checkAuthSession,
+  createInitialAuthState,
+  submitLogout,
+  type AuthState,
+} from './utils/auth.ts';
 import {
   applyBucketSelection,
   applyCascadingDropdownChange,
@@ -47,6 +57,10 @@ import './App.css';
 const PAGE_LIMIT = 50;
 
 export default function App() {
+  // 当前登录认证状态
+  const [auth, setAuth] = useState<AuthState>(() => createInitialAuthState());
+  const [loggingOut, setLoggingOut] = useState(false);
+
   // 顶部后端健康状态
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
@@ -112,8 +126,33 @@ export default function App() {
     return () => controller.abort();
   }, [loadHealth]);
 
+  // 注册全局 401 回调：任意受保护接口返回 401 时立即清理认证状态并回到登录页
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setSelectedLog(null);
+      setAuth((prev) => applyUnauthorizedReset(prev));
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  // 页面挂载时调用 GET /api/auth/me 检查是否已存在有效会话
+  useEffect(() => {
+    const controller = new AbortController();
+    checkAuthSession(undefined, controller.signal).then((nextState) => {
+      if (!controller.signal.aborted) {
+        setAuth(nextState);
+      }
+    });
+    return () => controller.abort();
+  }, []);
+
+  const isAuthenticated = auth.status === 'authenticated' && auth.user !== null;
+
   // 联动拉取分面下拉候选项，并自动清理不兼容的子级已选值
   useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
     const controller = new AbortController();
     setFacetsLoading(true);
 
@@ -139,6 +178,7 @@ export default function App() {
 
     return () => controller.abort();
   }, [
+    isAuthenticated,
     filter.start,
     filter.end,
     filter.bucketFilter?.start,
@@ -153,6 +193,9 @@ export default function App() {
 
   // 联动拉取直方图与概览指标
   useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
     const controller = new AbortController();
     setHistogramLoading(true);
     setHistogramError(null);
@@ -174,10 +217,13 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [filter, refreshTick]);
+  }, [isAuthenticated, filter, refreshTick]);
 
   // 联动拉取方法错误排行
   useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
     const controller = new AbortController();
     setRankingLoading(true);
     setRankingError(null);
@@ -199,10 +245,13 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [filter, rankingSortBy, refreshTick]);
+  }, [isAuthenticated, filter, rankingSortBy, refreshTick]);
 
   // 联动拉取首页日志列表
   useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
     loadMoreAbortRef.current?.abort();
     const controller = new AbortController();
     setLogsLoading(true);
@@ -229,7 +278,7 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [filter, refreshTick]);
+  }, [isAuthenticated, filter, refreshTick]);
 
   // 加载下一页日志（追加模式）
   const handleLoadMore = useCallback(() => {
@@ -363,7 +412,53 @@ export default function App() {
       })()
     : null;
 
+  // 登录成功后进入控制台主页面并触发刷新
+  const handleLoginSuccess = useCallback((user: AuthUser) => {
+    setAuth({
+      status: 'authenticated',
+      user,
+      notice: null,
+    });
+    setRefreshTick((t) => t + 1);
+  }, []);
+
+  // 退出登录并清理当前会话及页面敏感状态
+  const handleLogout = useCallback(async () => {
+    if (loggingOut) {
+      return;
+    }
+    setLoggingOut(true);
+    const nextState = await submitLogout();
+    setLoggingOut(false);
+    setSelectedLog(null);
+    setLogs([]);
+    setHistogram(null);
+    setRanking(null);
+    setFacets(null);
+    setAuth(nextState);
+  }, [loggingOut]);
+
   const activeTimeRange = getEffectiveTimeRange(filter);
+
+  // 首次检查会话状态时显示轻量加载过渡页
+  if (auth.status === 'checking') {
+    return (
+      <div className="auth-loading-page">
+        <div className="auth-loading-card">正在校验登录状态...</div>
+      </div>
+    );
+  }
+
+  // 未登录用户展示标准登录页面
+  if (!isAuthenticated || !auth.user) {
+    return (
+      <LoginPage
+        health={health}
+        notice={auth.notice}
+        onLoginSuccess={handleLoginSuccess}
+      />
+    );
+  }
 
   return (
     <div className="console-app">
@@ -371,7 +466,10 @@ export default function App() {
         health={health}
         healthError={healthError}
         healthLoading={healthLoading}
+        user={auth.user}
+        loggingOut={loggingOut}
         onRefreshHealth={() => loadHealth()}
+        onLogout={handleLogout}
       />
 
       <main className="console-main">

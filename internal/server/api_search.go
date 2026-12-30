@@ -86,6 +86,10 @@ type apiHandler struct {
 	logger            *slog.Logger
 	nowFn             func() time.Time
 	trustProxyHeaders bool
+	sessionTTL        time.Duration
+	cookieSecure      string
+	loginLimiter      *loginRateLimiter
+	loginFailDelay    time.Duration
 }
 
 func (a *apiHandler) now() time.Time {
@@ -97,12 +101,12 @@ func (a *apiHandler) now() time.Time {
 
 func (a *apiHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 	startedAt := time.Now()
-	actor, role, err := extractActor(r, a.trustProxyHeaders)
-	if err != nil {
-		a.recordSearchAudit(r.Context(), actor, role, "", http.StatusForbidden, 0, time.Since(startedAt), "forbidden")
-		writeAPIError(w, http.StatusForbidden, "forbidden", err.Error())
+	user, ok := authenticatedUserFromContext(r.Context())
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "未登录或登录状态已失效")
 		return
 	}
+	actor, role := user.Username, user.Role
 
 	var req SearchRequest
 	if err := decodeJSONBody(w, r, &req); err != nil {
@@ -211,9 +215,8 @@ func (a *apiHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 func (a *apiHandler) handleSearchFacets(w http.ResponseWriter, r *http.Request) {
 	startedAt := time.Now()
-	_, _, err := extractActor(r, a.trustProxyHeaders)
-	if err != nil {
-		writeAPIError(w, http.StatusForbidden, "forbidden", err.Error())
+	if _, ok := authenticatedUserFromContext(r.Context()); !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "未登录或登录状态已失效")
 		return
 	}
 
@@ -354,29 +357,6 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 		return fmt.Errorf("request body must contain a single JSON object")
 	}
 	return nil
-}
-
-// extractActor 解析当前请求的操作者身份与角色。
-// 当 trustProxyHeaders 为 false（默认）时，完全忽略 X-LogLens-User 与 X-LogLens-Role 请求头，
-// 始终使用本地查看者身份与角色，避免客户端伪造管理员权限或审计操作者。
-// 当 trustProxyHeaders 为 true（位于受信任反向代理之后）时，读取并校验这两个请求头。
-func extractActor(r *http.Request, trustProxyHeaders bool) (string, string, error) {
-	if !trustProxyHeaders {
-		return store.DefaultLocalViewer, store.RoleViewer, nil
-	}
-
-	actor := strings.TrimSpace(r.Header.Get("X-LogLens-User"))
-	if actor == "" {
-		actor = store.DefaultLocalViewer
-	}
-	role := strings.ToLower(strings.TrimSpace(r.Header.Get("X-LogLens-Role")))
-	if role == "" {
-		role = store.RoleViewer
-	}
-	if role != store.RoleViewer && role != store.RoleAdmin {
-		return actor, role, fmt.Errorf("role %q is not authorized to query logs", role)
-	}
-	return actor, role, nil
 }
 
 func mapVictoriaLogsError(err error) (int, string, string) {

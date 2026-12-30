@@ -19,9 +19,12 @@ var Version = "0.1.0-dev"
 
 // Dependencies 向 HTTP 处理器注入可选的后端客户端与存储依赖。
 type Dependencies struct {
-	VictoriaLogs *victorialogs.Client
-	Store        *store.Store
-	Now          func() time.Time
+	VictoriaLogs      *victorialogs.Client
+	Store             *store.Store
+	Now               func() time.Time
+	LoginMaxFailures  int
+	LoginWindow       time.Duration
+	DisableLoginDelay bool
 }
 
 type healthResponse struct {
@@ -56,12 +59,29 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 		})
 	}
 
+	sessionTTL := cfg.SessionTTL
+	if sessionTTL <= 0 {
+		sessionTTL = config.DefaultSessionTTL
+	}
+	cookieSecure := cfg.CookieSecure
+	if strings.TrimSpace(cookieSecure) == "" {
+		cookieSecure = config.DefaultCookieSecure
+	}
+	loginFailDelay := 150 * time.Millisecond
+	if deps.DisableLoginDelay {
+		loginFailDelay = 0
+	}
+
 	api := &apiHandler{
 		vl:                vlClient,
 		store:             deps.Store,
 		logger:            logger,
 		nowFn:             deps.Now,
 		trustProxyHeaders: cfg.TrustProxyHeaders,
+		sessionTTL:        sessionTTL,
+		cookieSecure:      cookieSecure,
+		loginLimiter:      newLoginRateLimiter(deps.LoginMaxFailures, deps.LoginWindow),
+		loginFailDelay:    loginFailDelay,
 	}
 
 	// 健康检查处理器同时挂载在 /healthz（容器探针）与 /api/health（前端顶部状态栏）。
@@ -74,19 +94,46 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 		})
 	}
 
+	// 受保护的只读与写接口中间件组合：
+	// - requireViewerOrAdmin：仅允许已登录的 viewer 或 admin 访问日志查询接口，且强制 CSRF 校验。
+	// - requireAdmin：仅允许已登录的 admin 访问管理类接口。
+	requireViewerOrAdminWrite := func(h http.HandlerFunc) http.Handler {
+		return api.authMiddleware(
+			api.requireRole(store.RoleViewer, store.RoleAdmin)(
+				api.csrfMiddleware(true, h),
+			),
+		)
+	}
+	requireAuthWrite := func(h http.HandlerFunc) http.Handler {
+		return api.authMiddleware(api.csrfMiddleware(true, h))
+	}
+	requireAdminRead := func(h http.HandlerFunc) http.Handler {
+		return api.authMiddleware(api.requireRole(store.RoleAdmin)(h))
+	}
+
 	mux := http.NewServeMux()
+	// 公开健康检查接口（无需认证）
 	mux.HandleFunc("GET /healthz", healthHandler)
 	mux.HandleFunc("GET /api/health", healthHandler)
 
-	mux.HandleFunc("POST /api/search", api.handleSearch)
-	mux.HandleFunc("POST /api/search/facets", api.handleSearchFacets)
-	mux.HandleFunc("POST /api/search/histogram", api.handleSearchHistogram)
-	mux.HandleFunc("POST /api/methods/ranking", api.handleMethodRanking)
+	// 认证接口：登录接口公开（但拒绝跨站 Origin/Referer），登出与当前用户信息强制认证
+	mux.Handle("POST /api/auth/login", api.csrfMiddleware(false, http.HandlerFunc(api.handleLogin)))
+	mux.Handle("POST /api/auth/logout", requireAuthWrite(api.handleLogout))
+	mux.Handle("GET /api/auth/me", api.authMiddleware(http.HandlerFunc(api.handleMe)))
 
-	// 为后续 PR 4-6 的接口预留 /api/* 命名空间，避免未知 API 路由回退到 index.html。
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	// 日志查询与分析接口（强制认证 + viewer/admin 角色 + CSRF 校验）
+	mux.Handle("POST /api/search", requireViewerOrAdminWrite(api.handleSearch))
+	mux.Handle("POST /api/search/facets", requireViewerOrAdminWrite(api.handleSearchFacets))
+	mux.Handle("POST /api/search/histogram", requireViewerOrAdminWrite(api.handleSearchHistogram))
+	mux.Handle("POST /api/methods/ranking", requireViewerOrAdminWrite(api.handleMethodRanking))
+
+	// 管理员专属接口（强制认证 + admin 角色）
+	mux.Handle("GET /api/admin/users", requireAdminRead(api.handleAdminListUsers))
+
+	// 其他所有未知 /api/* 路由同样要求认证：未认证返回 401，已认证返回 JSON 404，避免回退到 index.html。
+	mux.Handle("/api/", api.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "api endpoint not found")
-	})
+	})))
 
 	mux.Handle("/", newSPAHandler(webFS, logger))
 

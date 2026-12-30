@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestOpenMigrateAndIdempotency(t *testing.T) {
@@ -86,5 +87,77 @@ func TestRecordAndListAuditLogs(t *testing.T) {
 	}
 	if got.CreatedAt.IsZero() {
 		t.Errorf("expected non-zero CreatedAt timestamp")
+	}
+}
+
+func TestBootstrapAdminAndSessions(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open(:memory:) error: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+
+	// 首次引导创建初始管理员账号
+	created, err := st.BootstrapAdmin(ctx, "admin", "$2a$10$syntheticHashOne")
+	if err != nil {
+		t.Fatalf("BootstrapAdmin(1): %v", err)
+	}
+	if !created {
+		t.Fatalf("expected first BootstrapAdmin to create user")
+	}
+
+	// 再次引导同一用户名绝不能覆盖原有密码哈希
+	createdAgain, err := st.BootstrapAdmin(ctx, "admin", "$2a$10$syntheticHashTwo")
+	if err != nil {
+		t.Fatalf("BootstrapAdmin(2): %v", err)
+	}
+	if createdAgain {
+		t.Fatalf("expected second BootstrapAdmin not to overwrite existing user")
+	}
+
+	u, err := st.GetUserByUsername(ctx, "admin")
+	if err != nil || u == nil {
+		t.Fatalf("GetUserByUsername(admin): user=%+v err=%v", u, err)
+	}
+	if u.PasswordHash != "$2a$10$syntheticHashOne" || u.Role != RoleAdmin || !u.Enabled {
+		t.Fatalf("unexpected bootstrapped admin: %+v", u)
+	}
+
+	// 创建并查询会话（仅存哈希）
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	expiresAt := now.Add(24 * time.Hour)
+	if err := st.CreateSession(ctx, u.ID, "sha256-demo-hash", now, expiresAt); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if err := st.UpdateUserLastLogin(ctx, u.ID, now); err != nil {
+		t.Fatalf("UpdateUserLastLogin: %v", err)
+	}
+
+	sess, sessUser, err := st.GetSessionWithUser(ctx, "sha256-demo-hash")
+	if err != nil || sess == nil || sessUser == nil {
+		t.Fatalf("GetSessionWithUser: sess=%+v user=%+v err=%v", sess, sessUser, err)
+	}
+	if sessUser.Username != "admin" || sessUser.LastLoginAt == nil {
+		t.Errorf("unexpected session user: %+v", sessUser)
+	}
+
+	// 禁用用户同步更新 enabled 与 is_active
+	if err := st.SetUserEnabled(ctx, "admin", false); err != nil {
+		t.Fatalf("SetUserEnabled(false): %v", err)
+	}
+	disabledUser, err := st.GetUserByUsername(ctx, "admin")
+	if err != nil || disabledUser == nil || disabledUser.Enabled || disabledUser.IsActive {
+		t.Fatalf("expected disabled user, got %+v (err=%v)", disabledUser, err)
+	}
+
+	// 删除会话后查询不到
+	if err := st.DeleteSessionByTokenHash(ctx, "sha256-demo-hash"); err != nil {
+		t.Fatalf("DeleteSessionByTokenHash: %v", err)
+	}
+	sessAfter, _, err := st.GetSessionWithUser(ctx, "sha256-demo-hash")
+	if err != nil || sessAfter != nil {
+		t.Fatalf("expected nil session after delete, got sess=%+v err=%v", sessAfter, err)
 	}
 }

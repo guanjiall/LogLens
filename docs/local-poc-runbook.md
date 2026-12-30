@@ -107,21 +107,25 @@ make seed
 
 ## 4. 访问 LogLens UI 与核心流程验收
 
-在浏览器打开 `http://localhost:8080`，按以下清单逐项验证 Phase 1 核心功能：
+在浏览器打开 `http://localhost:8080`，按以下清单逐项验证认证与核心功能：
 
-1. **顶部状态栏与 `/api/health` 检查：**
+1. **登录与登出流程：**
+   - 未登录访问 `http://localhost:8080` 时，页面展示标准 Web 登录表单；未认证直接调用 `/api/search` 等接口均返回 `401 Unauthorized`。
+   - 使用 `.env` 中配置的 `LOGLENS_ADMIN_USERNAME` 与 `LOGLENS_ADMIN_PASSWORD` 完成登录后进入主控制台。
+   - 确认顶部栏展示当前登录用户名、角色徽章（`admin` / `viewer`）与 **退出登录** 按钮；点击退出登录后会话立即失效并返回登录页。
+2. **顶部状态栏与 `/api/health` 检查：**
    - 确认顶部栏健康状态指示灯显示正常（对应 `GET /api/health` 返回 `status: "ok"`）。
-2. **筛选栏（Filter Bar）：**
+3. **筛选栏（Filter Bar）：**
    - 切换时间范围（如最近 15 分钟 / 1 小时 / 24 小时），测试 **环境（`prod` / `staging`）**、**服务（`order-service`、`payment-service`、`inventory-service`、`user-service`）**、**日志级别（`INFO` / `WARN` / `ERROR`）**、**控制器/方法** 以及 **中英文关键词** 组合检索。
    - 输入任意一条日志的 `trace_id` 或 `request_id`，确认可精准定位该请求。
-3. **指标摘要与交互式时间直方图（Histogram）：**
+4. **指标摘要与交互式时间直方图（Histogram）：**
    - 观察总日志量、错误数、告警数与错误率指标卡是否随筛选条件实时更新。
    - **单击柱状图单个时间桶**，确认自动缩小至该时间桶窗口。
    - **按住鼠标横向框选（拖拽）多个时间桶**，确认时间范围自动缩放并刷新下方日志列表与方法排行。
-4. **方法错误排行面板与一键下钻（Method Ranking）：**
+5. **方法错误排行面板与一键下钻（Method Ranking）：**
    - 观察左侧/上方方法错误排行列表（数据来自 `POST /api/methods/ranking`），切换排序方式（按错误数 / 按错误率）。
    - **点击任意高错误方法**（如 `InventoryController#deductStock` 或 `PaymentCallbackController#handleWebhook`），确认筛选栏自动填入对应服务、控制器、方法与 `ERROR` 级别并下钻检索错误日志。
-5. **右侧日志详情抽屉（Log Detail Drawer）四个标签页：**
+6. **右侧日志详情抽屉（Log Detail Drawer）四个标签页：**
    - 点击表格中任意一条 `ERROR` 日志打开右侧抽屉，依次切换并检查四个标签页：
      - **`请求/响应`：** 查看结构化 JSON 树形式的 `http.request` 与 `http.response`，确认 `Authorization`、`token`、`phone`、`cardNo` 等敏感字段均已脱敏。
      - **`异常堆栈`：** 查看 `exception.type`、`exception.message`、`code.filepath:code.lineno` 及高亮堆栈帧，验证一键复制功能。
@@ -130,19 +134,24 @@ make seed
 
 ---
 
-## 5. 安全与部署红线（Security & Deployment Invariants）
+## 5. 安全与公网部署红线（Security & Public Deployment Requirements）
 
-在本地 POC、测试环境及生产部署中，必须始终坚守以下三条不可妥协的红线：
+在本地 POC、测试环境及任何公网/生产部署中，必须始终坚守以下不可妥协的安全红线：
 
-1. **VictoriaLogs 严格仅限内网访问（Internal-Only）：**
+1. **必须设置高强度管理员密码（禁止使用示例占位密码）：**
+   - 首次部署前务必通过宿主机环境变量或私有 `.env` 配置 `LOGLENS_ADMIN_USERNAME` 与高强度随机 `LOGLENS_ADMIN_PASSWORD`（严禁保留 `.env.example` 中的 `CHANGE_ME_STRONG_PASSWORD`）。
+   - 初始管理员仅在 SQLite 中尚无同名账号时幂等创建，绝不覆盖已有账号；所有密码使用 `bcrypt` 哈希存储，会话令牌仅以 SHA-256 摘要落库，且绝不打印到任何日志中。
+2. **公网部署必须启用 HTTPS 与安全 Cookie：**
+   - 公网访问必须前置 TLS/HTTPS 反向代理（如 Nginx、Caddy 或云负载均衡），并建议设置 `LOGLENS_COOKIE_SECURE=true`（或在受信任反代透传 `X-Forwarded-Proto: https` 时配合 `LOGLENS_COOKIE_SECURE=auto` + `LOGLENS_TRUST_PROXY_HEADERS=true`），确保 `HttpOnly`、`SameSite=Lax`、`Secure` 会话 Cookie 仅经加密信道传输。
+   - 写接口已默认开启同源校验（`Origin` / `Referer`）与 CSRF 双重提交令牌校验，CORS 默认严格保持同源。
+3. **VictoriaLogs 严格仅限内网访问（Internal-Only）：**
    - `docker-compose.yml` 中 `victorialogs` 仅挂载在 `loglens-internal`（`internal: true`）网络上，**严禁**为其添加 `ports:` 宿主机端口映射，也严禁将其暴露到公网。
-   - 浏览器客户端**永远不直接连接** VictoriaLogs；所有查询、直方图与排行请求必须经由 LogLens Go 后端代理并执行参数化安全 LogsQL 构建与并发/超时保护。
-2. **`LOGLENS_TRUST_PROXY_HEADERS` 默认值为 `false`：**
-   - 默认关闭时，LogLens 会忽略客户端直接伪造的 `X-LogLens-User` 与 `X-LogLens-Role` 请求头，统一以 `local-viewer`（`viewer` 角色）执行查询，防止调用方越权伪造 `admin` 身份或篡改审计记录。
-   - **仅当** LogLens 部署在受信任的反向代理（如企业统一认证网关、OAuth2 Proxy、Nginx + 内部 SSO）之后，且该反向代理**已强制剥离客户端原始身份头并写入已认证的用户与角色头**时，才允许将 `LOGLENS_TRUST_PROXY_HEADERS` 设为 `true`。
-3. **公开仓库数据安全规范（100% 合成数据）：**
-   - 本仓库及所有文档、示例配置、测试夹具必须保持 **100% 合成数据**。
-   - **严禁**提交任何真实生产日志、真实密钥、API Token、数据库密码、个人隐私数据（手机号/身份证/银行卡明文）或企业内部真实域名与 IP。
+   - 浏览器客户端**永远不直接连接** VictoriaLogs；所有查询、直方图与排行请求必须经由 LogLens Go 后端在完成会话认证、RBAC 权限校验与参数化安全 LogsQL 构建后代理执行。
+4. **`LOGLENS_TRUST_PROXY_HEADERS` 默认值为 `false` 且绝不绕过登录认证：**
+   - `LOGLENS_TRUST_PROXY_HEADERS` 默认关闭；即使在受信任反代后开启，也仅用于识别 `X-Forwarded-Proto` 与 `X-Forwarded-For`，**绝不会绕过应用层登录认证**，也不会信任客户端伪造的 `X-LogLens-User` / `X-LogLens-Role` 请求头。审计日志中的操作者与角色始终严格来自服务端已认证会话。
+5. **合成演示数据与真实业务日志的清晰边界：**
+   - 本公开仓库、文档、示例配置及 `cmd/seed` 生成的数据必须保持 **100% 合成数据**；**严禁**将真实生产日志、密钥、Token、个人隐私数据（PII）或内部主机名提交到仓库。
+   - 接入真实业务日志时，请使用独立部署的私有环境与持久化卷，并确保不运行 `make seed` 向生产日志库写入合成数据。
 
 ---
 

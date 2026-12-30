@@ -46,9 +46,10 @@ LogLens is a lightweight, self-hosted log exploration platform built on **Victor
 
 ## Quick Start (Docker Compose)
 
-1. Copy the example environment file:
+1. Copy the example environment file and set a strong initial admin password in `.env`:
    ```bash
    cp .env.example .env
+   # 编辑 .env，务必将 LOGLENS_ADMIN_PASSWORD 修改为高强度随机密码
    ```
 2. Build and start VictoriaLogs (internal-only) and LogLens:
    ```bash
@@ -58,7 +59,7 @@ LogLens is a lightweight, self-hosted log exploration platform built on **Victor
    ```bash
    make seed
    ```
-4. Open LogLens in your browser:
+4. Open LogLens in your browser and sign in with your configured `LOGLENS_ADMIN_USERNAME` / `LOGLENS_ADMIN_PASSWORD`:
    - UI: `http://localhost:8080`
    - Health check: `http://localhost:8080/healthz`
 
@@ -99,8 +100,10 @@ The seeder (`cmd/seed` / `internal/seed`) generates deterministic, 100% syntheti
 - Complete `http.request` (`path`, `headers`, `body`) and `http.response` (`headers`, `body`) snapshots with sensitive fields (`Authorization`, `X-Api-Token`, `password`, `token`, `phone`, `cardNo`) masked.
 - Timestamps distributed across the last 24 hours with `INFO`, `WARN`, and `ERROR` entries.
 
-## Security & Privacy
+## Security & Privacy（安全与公网部署要求）
 
-- **Public repository / Synthetic data only:** This repository contains zero production logs, real credentials, personal data, or internal hostnames. All demo data and `.env.example` values are synthetic placeholders.
-- **Network isolation:** Never add a `ports:` mapping to `victorialogs` in `docker-compose.yml`. All client access must go through the LogLens backend.
-- **Proxy auth headers (`LOGLENS_TRUST_PROXY_HEADERS`):** Defaults to `false`. When `false`, LogLens ignores client-supplied `X-LogLens-User` and `X-LogLens-Role` headers and always runs search/facets requests as `local-viewer` (`viewer`) so callers cannot spoof `admin` or forge audit actors. Only set `LOGLENS_TRUST_PROXY_HEADERS=true` when LogLens runs behind a trusted reverse proxy that strips untrusted client headers and injects authenticated identity/role headers.
+- **Initial Admin & Strong Password (`LOGLENS_ADMIN_USERNAME` / `LOGLENS_ADMIN_PASSWORD`):** LogLens enforces session-cookie authentication on all `/api/*` endpoints (except `/healthz`, `/api/health`, and `/api/auth/login`). Before any shared or public deployment, you **must** configure a strong random `LOGLENS_ADMIN_PASSWORD` via environment variables or a private `.env` file (never keep `.env.example` placeholders). Passwords are stored exclusively as `bcrypt` hashes, and session tokens are stored in SQLite solely as SHA-256 digests.
+- **HTTPS Required for Public Deployment:** Always terminate TLS/HTTPS in front of LogLens when exposed outside localhost, and set `LOGLENS_COOKIE_SECURE=true` (or `auto` behind a trusted HTTPS reverse proxy with `X-Forwarded-Proto: https`) so `HttpOnly`, `SameSite=Lax`, `Secure` session cookies are never transmitted in plaintext. Same-origin `Origin`/`Referer` + CSRF token validation is enforced on write endpoints, and CORS remains same-origin by default.
+- **Internal-Only VictoriaLogs:** Never add a `ports:` mapping to `victorialogs` in `docker-compose.yml` or expose VictoriaLogs to the public internet. All client access must go through the authenticated LogLens backend.
+- **Proxy headers (`LOGLENS_TRUST_PROXY_HEADERS`):** Defaults to `false`. Even when enabled behind a trusted reverse proxy (for `X-Forwarded-Proto` / `X-Forwarded-For`), it **never** bypasses application login and **never** allows `X-LogLens-User` / `X-LogLens-Role` headers to escalate privileges or forge audit actors. Audit `actor` and `actor_role` always come strictly from the authenticated SQLite session.
+- **Public repository / Synthetic data vs real logs boundary:** This repository, its docs, `.env.example`, and `cmd/seed` contain **100% synthetic demo data only**—zero production logs, real credentials, personal data (PII), or internal hostnames. When deploying for real application logs, use an isolated private environment and never run `make seed` against production VictoriaLogs storage.

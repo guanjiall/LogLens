@@ -98,9 +98,8 @@ type MethodRankingResponse struct {
 
 func (a *apiHandler) handleSearchHistogram(w http.ResponseWriter, r *http.Request) {
 	startedAt := time.Now()
-	_, _, err := extractActor(r, a.trustProxyHeaders)
-	if err != nil {
-		writeAPIError(w, http.StatusForbidden, "forbidden", err.Error())
+	if _, ok := authenticatedUserFromContext(r.Context()); !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "未登录或登录状态已失效")
 		return
 	}
 
@@ -182,9 +181,8 @@ func (a *apiHandler) handleSearchHistogram(w http.ResponseWriter, r *http.Reques
 
 func (a *apiHandler) handleMethodRanking(w http.ResponseWriter, r *http.Request) {
 	startedAt := time.Now()
-	_, _, err := extractActor(r, a.trustProxyHeaders)
-	if err != nil {
-		writeAPIError(w, http.StatusForbidden, "forbidden", err.Error())
+	if _, ok := authenticatedUserFromContext(r.Context()); !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "未登录或登录状态已失效")
 		return
 	}
 

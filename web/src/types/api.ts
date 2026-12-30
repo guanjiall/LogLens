@@ -8,6 +8,30 @@ export interface HealthResponse {
   env?: string;
 }
 
+// 用户角色类型
+export type AuthRole = 'admin' | 'viewer';
+
+// 当前已认证用户信息（GET /api/auth/me 与 POST /api/auth/login 返回）
+export interface AuthUser {
+  id: number;
+  username: string;
+  display_name: string;
+  role: AuthRole;
+  enabled: boolean;
+  last_login_at?: string;
+}
+
+// POST /api/auth/login 请求体
+export interface LoginRequest {
+  username: string;
+  password: string;
+}
+
+// POST /api/auth/login 与 GET /api/auth/me 响应体
+export interface AuthResponse {
+  user: AuthUser;
+}
+
 // 后端标准错误响应结构
 export interface APIErrorPayload {
   error: string;

@@ -19,8 +19,11 @@ const (
 	DefaultQueryTimeout         = 10 * time.Second
 	DefaultMaxConcurrentQueries = 16
 	DefaultTrustProxyHeaders    = false
+	DefaultSessionTTL           = 24 * time.Hour
+	DefaultCookieSecure         = "auto"
 	MaxQueryTimeout             = 5 * time.Minute
 	MaxAllowedConcurrentQueries = 1024
+	MaxSessionTTL               = 30 * 24 * time.Hour
 )
 
 // Config 保存 LogLens 服务的运行时配置。
@@ -32,9 +35,17 @@ type Config struct {
 	Env                  string
 	QueryTimeout         time.Duration
 	MaxConcurrentQueries int
-	// TrustProxyHeaders 控制是否信任反向代理注入的 X-LogLens-User 与 X-LogLens-Role 请求头。
-	// 默认值为 false，以防止客户端直接伪造管理员角色或审计操作者身份。
+	// TrustProxyHeaders 控制是否信任受信任反向代理传入的转发头（如 X-Forwarded-Proto、X-Forwarded-For）。
+	// 默认值为 false，且即使开启也绝不绕过应用层登录认证或允许伪造审计操作者身份。
 	TrustProxyHeaders bool
+	// AdminUsername 与 AdminPassword 用于在服务启动时创建初始管理员账号（若已存在则不覆盖）。
+	// 切勿在任何日志或错误输出中打印 AdminPassword。
+	AdminUsername string
+	AdminPassword string
+	// SessionTTL 控制登录会话在 SQLite 与 Cookie 中的默认有效时长。
+	SessionTTL time.Duration
+	// CookieSecure 控制会话 Cookie 的 Secure 属性策略：auto（按 HTTPS 自动开启）、true 或 false。
+	CookieSecure string
 }
 
 // Load 从环境变量加载配置，并为未设置的项应用安全默认值。
@@ -54,6 +65,16 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	sessionTTL, err := envDurationOrDefault("LOGLENS_SESSION_TTL", DefaultSessionTTL)
+	if err != nil {
+		return Config{}, err
+	}
+
+	adminPassword := ""
+	if rawPassword, ok := os.LookupEnv("LOGLENS_ADMIN_PASSWORD"); ok && strings.TrimSpace(rawPassword) != "" {
+		adminPassword = rawPassword
+	}
+
 	cfg := Config{
 		Addr:                 envOrDefault("LOGLENS_ADDR", DefaultAddr),
 		VictoriaLogsURL:      envOrDefault("LOGLENS_VICTORIALOGS_URL", DefaultVictoriaLogsURL),
@@ -63,6 +84,10 @@ func Load() (Config, error) {
 		QueryTimeout:         queryTimeout,
 		MaxConcurrentQueries: maxConcurrent,
 		TrustProxyHeaders:    trustProxyHeaders,
+		AdminUsername:        envOrDefault("LOGLENS_ADMIN_USERNAME", ""),
+		AdminPassword:        adminPassword,
+		SessionTTL:           sessionTTL,
+		CookieSecure:         strings.ToLower(envOrDefault("LOGLENS_COOKIE_SECURE", DefaultCookieSecure)),
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -98,6 +123,22 @@ func (c Config) Validate() error {
 
 	if c.MaxConcurrentQueries < 1 || c.MaxConcurrentQueries > MaxAllowedConcurrentQueries {
 		return fmt.Errorf("LOGLENS_MAX_CONCURRENT_QUERIES must be between 1 and %d, got %d", MaxAllowedConcurrentQueries, c.MaxConcurrentQueries)
+	}
+
+	hasAdminUser := strings.TrimSpace(c.AdminUsername) != ""
+	hasAdminPass := strings.TrimSpace(c.AdminPassword) != ""
+	if hasAdminUser != hasAdminPass {
+		return fmt.Errorf("LOGLENS_ADMIN_USERNAME and LOGLENS_ADMIN_PASSWORD must both be set or both be empty")
+	}
+
+	if c.SessionTTL != 0 && (c.SessionTTL < time.Minute || c.SessionTTL > MaxSessionTTL) {
+		return fmt.Errorf("LOGLENS_SESSION_TTL must be between 1m and %s, got %s", MaxSessionTTL, c.SessionTTL)
+	}
+
+	switch strings.ToLower(strings.TrimSpace(c.CookieSecure)) {
+	case "", "auto", "true", "false":
+	default:
+		return fmt.Errorf("LOGLENS_COOKIE_SECURE must be one of auto, true, false; got %q", c.CookieSecure)
 	}
 
 	return nil
