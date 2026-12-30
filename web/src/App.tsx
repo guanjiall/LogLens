@@ -10,7 +10,7 @@ import {
   isAbortError,
 } from './api/client.ts';
 import { FilterBar } from './components/FilterBar.tsx';
-import { LogDetailShellDrawer } from './components/LogDetailShellDrawer.tsx';
+import { LogDetailDrawer } from './components/LogDetailDrawer.tsx';
 import { LogTable } from './components/LogTable.tsx';
 import { MethodRankingPanel } from './components/MethodRankingPanel.tsx';
 import { MetricsAndHistogram } from './components/MetricsAndHistogram.tsx';
@@ -38,8 +38,10 @@ import {
   clearBucketSelection,
   computePresetTimeRange,
   createDefaultFilterState,
+  getEffectiveTimeRange,
   reconcileFilterWithFacets,
 } from './utils/filters.ts';
+import { isSameLogRecord } from './utils/logDetail.ts';
 import './App.css';
 
 const PAGE_LIMIT = 50;
@@ -79,8 +81,8 @@ export default function App() {
   const [logsLoadingMore, setLogsLoadingMore] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
 
-  // 当前选中的日志行索引（用于高亮与最小化摘要抽屉）
-  const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
+  // 当前正在右侧抽屉查看的日志记录（支持从主表格或链路日志标签页无缝切换）
+  const [selectedLog, setSelectedLog] = useState<LogItem | null>(null);
 
   // 记录加载更多请求的取消控制器
   const loadMoreAbortRef = useRef<AbortController | null>(null);
@@ -205,7 +207,7 @@ export default function App() {
     const controller = new AbortController();
     setLogsLoading(true);
     setLogsError(null);
-    setSelectedRowIndex(null);
+    setSelectedLog(null);
 
     fetchLogs(buildSearchRequest(filter, PAGE_LIMIT, 0), controller.signal)
       .then((data) => {
@@ -314,7 +316,7 @@ export default function App() {
   // 重置所有筛选条件至默认 24h
   const handleReset = useCallback(() => {
     setKeywordDraft('');
-    setSelectedRowIndex(null);
+    setSelectedLog(null);
     setFilter(createDefaultFilterState());
   }, []);
 
@@ -343,10 +345,25 @@ export default function App() {
     setRefreshTick((t) => t + 1);
   }, []);
 
-  const selectedLog: LogItem | null =
-    selectedRowIndex !== null && selectedRowIndex >= 0 && selectedRowIndex < logs.length
-      ? logs[selectedRowIndex]
-      : null;
+  // 点击主日志列表行时打开右侧详情抽屉
+  const handleSelectTableRow = useCallback(
+    (index: number) => {
+      if (index >= 0 && index < logs.length) {
+        setSelectedLog(logs[index]);
+      }
+    },
+    [logs],
+  );
+
+  // 计算当前选中日志在主日志列表中的高亮行索引
+  const selectedRowIndex = selectedLog
+    ? (() => {
+        const idx = logs.findIndex((row) => isSameLogRecord(row, selectedLog));
+        return idx >= 0 ? idx : null;
+      })()
+    : null;
+
+  const activeTimeRange = getEffectiveTimeRange(filter);
 
   return (
     <div className="console-app">
@@ -403,13 +420,18 @@ export default function App() {
           loadingMore={logsLoadingMore}
           error={logsError}
           selectedIndex={selectedRowIndex}
-          onSelectRow={setSelectedRowIndex}
+          onSelectRow={handleSelectTableRow}
           onLoadMore={handleLoadMore}
           onRetry={triggerRetry}
         />
       </main>
 
-      <LogDetailShellDrawer item={selectedLog} onClose={() => setSelectedRowIndex(null)} />
+      <LogDetailDrawer
+        item={selectedLog}
+        activeTimeRange={activeTimeRange}
+        onClose={() => setSelectedLog(null)}
+        onSelectLog={setSelectedLog}
+      />
     </div>
   );
 }

@@ -124,6 +124,23 @@ export interface MethodRankingResponse {
   time_range: TimeRangeMetadata;
 }
 
+// HTTP 请求快照结构（支持嵌套与扁平化还原）
+export interface HTTPRequestSnapshot {
+  path?: string;
+  headers?: Record<string, string>;
+  params?: unknown;
+  path_params?: unknown;
+  body?: unknown;
+  [key: string]: unknown;
+}
+
+// HTTP 响应快照结构（支持嵌套与扁平化还原）
+export interface HTTPResponseSnapshot {
+  headers?: Record<string, string>;
+  body?: unknown;
+  [key: string]: unknown;
+}
+
 // 单条规范化日志记录（POST /api/search 返回项）
 export interface LogItem {
   _time: string;
@@ -149,7 +166,13 @@ export interface LogItem {
   'exception.stacktrace'?: string;
   'code.filepath'?: string;
   'code.lineno'?: number;
+  'http.request'?: HTTPRequestSnapshot | string;
+  'http.response'?: HTTPResponseSnapshot | string;
+  extra?: Record<string, unknown>;
 }
+
+// 日志检索排序方向
+export type SearchSortOrder = 'asc' | 'desc';
 
 // POST /api/search 请求体
 export interface SearchRequest {
@@ -161,6 +184,9 @@ export interface SearchRequest {
   method?: string;
   level?: string;
   keyword?: string;
+  trace_id?: string;
+  request_id?: string;
+  order?: SearchSortOrder;
   limit?: number;
   offset?: number;
 }

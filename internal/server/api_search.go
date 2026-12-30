@@ -35,6 +35,7 @@ type SearchRequest struct {
 	Keyword         string `json:"keyword"`
 	TraceID         string `json:"trace_id"`
 	RequestID       string `json:"request_id"`
+	Order           string `json:"order"`
 	Limit           int    `json:"limit"`
 	Offset          int    `json:"offset"`
 }
@@ -136,6 +137,7 @@ func (a *apiHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 		Keyword:         req.Keyword,
 		TraceID:         req.TraceID,
 		RequestID:       req.RequestID,
+		Order:           req.Order,
 		Limit:           req.Limit,
 		Offset:          req.Offset,
 	}, a.now())
@@ -413,6 +415,9 @@ func summarizeFilter(f logsql.Filter) string {
 	}
 	if f.Keyword != "" {
 		parts = append(parts, "keyword="+logsql.QuoteString(f.Keyword))
+	}
+	if f.Order == logsql.SortOrderAsc {
+		parts = append(parts, "order=asc")
 	}
 	parts = append(parts, fmt.Sprintf("limit=%d", f.Limit))
 	if f.Offset > 0 {

@@ -10,9 +10,11 @@ import (
 
 // HTTPRequestSnapshot 保存从 VictoriaLogs 扁平化字段还原出的 HTTP 请求详情。
 type HTTPRequestSnapshot struct {
-	Path    string            `json:"path,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Body    any               `json:"body,omitempty"`
+	Path       string            `json:"path,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Params     any               `json:"params,omitempty"`
+	PathParams any               `json:"path_params,omitempty"`
+	Body       any               `json:"body,omitempty"`
 }
 
 // HTTPResponseSnapshot 保存从 VictoriaLogs 扁平化字段还原出的 HTTP 响应详情。
@@ -123,10 +125,7 @@ func NormalizeLogRecord(raw map[string]any) LogItem {
 
 	var extra map[string]any
 	for k, v := range raw {
-		if canonicalKeys[k] {
-			continue
-		}
-		if strings.HasPrefix(k, "http.request.") || strings.HasPrefix(k, "http.response.") {
+		if canonicalKeys[k] || isStructuredHTTPSnapshotKey(k) {
 			continue
 		}
 		if extra == nil {
@@ -141,38 +140,75 @@ func NormalizeLogRecord(raw map[string]any) LogItem {
 	return item
 }
 
+func isStructuredHTTPSnapshotKey(k string) bool {
+	return k == "http.request.path" ||
+		k == "http.request.headers" ||
+		strings.HasPrefix(k, "http.request.headers.") ||
+		k == "http.request.params" ||
+		strings.HasPrefix(k, "http.request.params.") ||
+		k == "http.request.path_params" ||
+		strings.HasPrefix(k, "http.request.path_params.") ||
+		k == "http.request.body" ||
+		strings.HasPrefix(k, "http.request.body.") ||
+		k == "http.response.headers" ||
+		strings.HasPrefix(k, "http.response.headers.") ||
+		k == "http.response.body" ||
+		strings.HasPrefix(k, "http.response.body.")
+}
+
 func reconstructHTTPRequest(raw map[string]any) *HTTPRequestSnapshot {
 	snap := &HTTPRequestSnapshot{}
 	hasData := false
 
-	// 兼容直接返回已嵌套 http.request 对象的情况。
-	if nested, ok := raw["http.request"].(map[string]any); ok {
+	// 兼容直接返回已嵌套 http.request 对象或 JSON 字符串的情况。
+	if nested, ok := decodeMaybeJSON(raw["http.request"]).(map[string]any); ok {
 		if p := asString(nested["path"]); p != "" {
 			snap.Path = p
 			hasData = true
 		}
-		if hdrs, ok := nested["headers"].(map[string]any); ok && len(hdrs) > 0 {
+		if hdrs, ok := decodeMaybeJSON(nested["headers"]).(map[string]any); ok && len(hdrs) > 0 {
 			snap.Headers = make(map[string]string, len(hdrs))
 			for k, v := range hdrs {
 				snap.Headers[k] = asString(v)
 			}
 			hasData = true
 		}
+		if params, ok := nested["params"]; ok && params != nil {
+			snap.Params = decodeMaybeJSON(params)
+			hasData = true
+		}
+		if pathParams, ok := nested["path_params"]; ok && pathParams != nil {
+			snap.PathParams = decodeMaybeJSON(pathParams)
+			hasData = true
+		}
 		if body, ok := nested["body"]; ok && body != nil {
-			snap.Body = body
+			snap.Body = decodeMaybeJSON(body)
 			hasData = true
 		}
 	}
 
 	// 从 VictoriaLogs 扁平化键中还原结构：
-	// http.request.path、http.request.headers.<name>、http.request.body.<field> 或 http.request.body。
+	// http.request.path、http.request.headers.<name>、http.request.params.<field>、
+	// http.request.path_params.<field>、http.request.body.<field> 或直接 JSON 字符串。
 	// 注意：http.request.method 为规范顶层字段，此处不重复归入。
+	paramsMap := make(map[string]any)
+	pathParamsMap := make(map[string]any)
 	bodyMap := make(map[string]any)
 	for k, v := range raw {
 		switch {
 		case k == "http.request.path":
 			if p := asString(v); p != "" {
 				snap.Path = p
+				hasData = true
+			}
+		case k == "http.request.headers":
+			if hdrs, ok := decodeMaybeJSON(v).(map[string]any); ok && len(hdrs) > 0 {
+				if snap.Headers == nil {
+					snap.Headers = make(map[string]string, len(hdrs))
+				}
+				for hk, hv := range hdrs {
+					snap.Headers[hk] = asString(hv)
+				}
 				hasData = true
 			}
 		case strings.HasPrefix(k, "http.request.headers."):
@@ -184,18 +220,42 @@ func reconstructHTTPRequest(raw map[string]any) *HTTPRequestSnapshot {
 				snap.Headers[headerName] = asString(v)
 				hasData = true
 			}
+		case k == "http.request.params":
+			snap.Params = decodeMaybeJSON(v)
+			hasData = true
+		case strings.HasPrefix(k, "http.request.params."):
+			subKey := strings.TrimPrefix(k, "http.request.params.")
+			if subKey != "" {
+				insertNestedKey(paramsMap, subKey, decodeMaybeJSON(v))
+				hasData = true
+			}
+		case k == "http.request.path_params":
+			snap.PathParams = decodeMaybeJSON(v)
+			hasData = true
+		case strings.HasPrefix(k, "http.request.path_params."):
+			subKey := strings.TrimPrefix(k, "http.request.path_params.")
+			if subKey != "" {
+				insertNestedKey(pathParamsMap, subKey, decodeMaybeJSON(v))
+				hasData = true
+			}
 		case k == "http.request.body":
 			snap.Body = decodeMaybeJSON(v)
 			hasData = true
 		case strings.HasPrefix(k, "http.request.body."):
 			subKey := strings.TrimPrefix(k, "http.request.body.")
 			if subKey != "" {
-				insertNestedKey(bodyMap, subKey, v)
+				insertNestedKey(bodyMap, subKey, decodeMaybeJSON(v))
 				hasData = true
 			}
 		}
 	}
 
+	if len(paramsMap) > 0 {
+		snap.Params = paramsMap
+	}
+	if len(pathParamsMap) > 0 {
+		snap.PathParams = pathParamsMap
+	}
 	if len(bodyMap) > 0 {
 		snap.Body = bodyMap
 	}
@@ -209,9 +269,9 @@ func reconstructHTTPResponse(raw map[string]any) *HTTPResponseSnapshot {
 	snap := &HTTPResponseSnapshot{}
 	hasData := false
 
-	// 兼容直接返回已嵌套 http.response 对象的情况。
-	if nested, ok := raw["http.response"].(map[string]any); ok {
-		if hdrs, ok := nested["headers"].(map[string]any); ok && len(hdrs) > 0 {
+	// 兼容直接返回已嵌套 http.response 对象或 JSON 字符串的情况。
+	if nested, ok := decodeMaybeJSON(raw["http.response"]).(map[string]any); ok {
+		if hdrs, ok := decodeMaybeJSON(nested["headers"]).(map[string]any); ok && len(hdrs) > 0 {
 			snap.Headers = make(map[string]string, len(hdrs))
 			for k, v := range hdrs {
 				snap.Headers[k] = asString(v)
@@ -219,7 +279,7 @@ func reconstructHTTPResponse(raw map[string]any) *HTTPResponseSnapshot {
 			hasData = true
 		}
 		if body, ok := nested["body"]; ok && body != nil {
-			snap.Body = body
+			snap.Body = decodeMaybeJSON(body)
 			hasData = true
 		}
 	}
@@ -230,6 +290,16 @@ func reconstructHTTPResponse(raw map[string]any) *HTTPResponseSnapshot {
 	bodyMap := make(map[string]any)
 	for k, v := range raw {
 		switch {
+		case k == "http.response.headers":
+			if hdrs, ok := decodeMaybeJSON(v).(map[string]any); ok && len(hdrs) > 0 {
+				if snap.Headers == nil {
+					snap.Headers = make(map[string]string, len(hdrs))
+				}
+				for hk, hv := range hdrs {
+					snap.Headers[hk] = asString(hv)
+				}
+				hasData = true
+			}
 		case strings.HasPrefix(k, "http.response.headers."):
 			headerName := strings.TrimPrefix(k, "http.response.headers.")
 			if headerName != "" {
@@ -245,7 +315,7 @@ func reconstructHTTPResponse(raw map[string]any) *HTTPResponseSnapshot {
 		case strings.HasPrefix(k, "http.response.body."):
 			subKey := strings.TrimPrefix(k, "http.response.body.")
 			if subKey != "" {
-				insertNestedKey(bodyMap, subKey, v)
+				insertNestedKey(bodyMap, subKey, decodeMaybeJSON(v))
 				hasData = true
 			}
 		}

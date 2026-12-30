@@ -529,3 +529,103 @@ func TestSearchAPI_TrustProxyHeadersHardening(t *testing.T) {
 		}
 	})
 }
+
+func TestSearchAPI_TraceIDChronologicalOrderAndValidation(t *testing.T) {
+	var capturedQuery string
+	vlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		capturedQuery = r.FormValue("query")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(
+			`{"_time":"2026-06-15T11:30:00.010Z","_msg":"步骤1: 用户校验","trace_id":"trace-demo-001","service.name":"user-service","severity_text":"INFO"}` + "\n" +
+				`{"_time":"2026-06-15T11:30:00.120Z","_msg":"步骤2: 订单创建","trace_id":"trace-demo-001","service.name":"order-service","severity_text":"ERROR"}` + "\n",
+		))
+	}))
+	defer vlSrv.Close()
+
+	h, _ := newTestHandler(t, vlSrv.URL, 2*time.Second, 8)
+
+	// 按时间正序查询同一 trace_id 的关联日志
+	req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{
+		"start": "2026-06-15T10:30:00Z",
+		"end": "2026-06-15T12:00:00Z",
+		"trace_id": "trace-demo-001",
+		"order": "asc",
+		"limit": 100
+	}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/search status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(capturedQuery, `trace_id:="trace-demo-001"`) {
+		t.Errorf("captured query %q missing trace_id filter", capturedQuery)
+	}
+	if !strings.Contains(capturedQuery, `| sort by (_time asc)`) {
+		t.Errorf("captured query %q missing ascending sort", capturedQuery)
+	}
+
+	var resp SearchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal SearchResponse: %v", err)
+	}
+	if len(resp.Items) != 2 || resp.Items[0].ServiceName != "user-service" || resp.Items[1].ServiceName != "order-service" {
+		t.Errorf("unexpected trace items: %+v", resp.Items)
+	}
+
+	// 非法 order 参数应返回 400
+	badReq := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{"order":"random"}`))
+	badReq.Header.Set("Content-Type", "application/json")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Errorf("invalid order status = %d, want 400; body = %s", badRec.Code, badRec.Body.String())
+	}
+}
+
+func TestNormalizeLogRecord_ParamsPathParamsAndExtra(t *testing.T) {
+	raw := map[string]any{
+		"_time":                         "2026-06-15T11:30:00Z",
+		"_msg":                          "查询订单详情",
+		"severity_text":                 "INFO",
+		"service.name":                  "order-service",
+		"http.request.path":             "/api/v1/orders/ORD-1001",
+		"http.request.params.page":      "1",
+		"http.request.params.filter.id": "42",
+		"http.request.path_params.id":   "ORD-1001",
+		"http.request.body":             `{"items":[{"sku":"SKU-1"}]}`,
+		"http.response.body":            `{"code":"OK"}`,
+		"custom.tenant":                 "demo-tenant",
+		"http.request.client_ip":        "10.0.0.1",
+	}
+
+	item := NormalizeLogRecord(raw)
+	if item.HTTPRequest == nil {
+		t.Fatalf("expected HTTPRequest to be populated")
+	}
+	paramsMap, ok := item.HTTPRequest.Params.(map[string]any)
+	if !ok || paramsMap["page"] != "1" {
+		t.Fatalf("expected params map with page=1, got %#v", item.HTTPRequest.Params)
+	}
+	nestedFilter, ok := paramsMap["filter"].(map[string]any)
+	if !ok || nestedFilter["id"] != "42" {
+		t.Errorf("expected nested params.filter.id=42, got %#v", paramsMap["filter"])
+	}
+	pathParamsMap, ok := item.HTTPRequest.PathParams.(map[string]any)
+	if !ok || pathParamsMap["id"] != "ORD-1001" {
+		t.Errorf("expected path_params.id=ORD-1001, got %#v", item.HTTPRequest.PathParams)
+	}
+	bodyMap, ok := item.HTTPRequest.Body.(map[string]any)
+	if !ok || bodyMap["items"] == nil {
+		t.Errorf("expected decoded JSON body, got %#v", item.HTTPRequest.Body)
+	}
+	if item.Extra["custom.tenant"] != "demo-tenant" {
+		t.Errorf("expected custom.tenant in Extra, got %#v", item.Extra)
+	}
+	if item.Extra["http.request.client_ip"] != "10.0.0.1" {
+		t.Errorf("expected unrecognized http.request.client_ip preserved in Extra, got %#v", item.Extra)
+	}
+}
+

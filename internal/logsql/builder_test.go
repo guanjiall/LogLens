@@ -378,3 +378,44 @@ func TestBuildMethodRankingQuery_CanonicalAndInjectionPrevention(t *testing.T) {
 		t.Errorf("expected total desc sort clause, got %q", qByTotal)
 	}
 }
+
+func TestBuildSearchQuery_OrderAndTraceID(t *testing.T) {
+	start := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	qAsc, err := BuildSearchQuery(Filter{
+		Start:   start,
+		End:     end,
+		TraceID: "4bf92f3577b34da6a3ce929d0e0e4736",
+		Order:   "ASC",
+		Limit:   100,
+	})
+	if err != nil {
+		t.Fatalf("BuildSearchQuery(asc) unexpected error: %v", err)
+	}
+	if !strings.Contains(qAsc, `trace_id:="4bf92f3577b34da6a3ce929d0e0e4736"`) {
+		t.Errorf("expected trace_id exact filter in query %q", qAsc)
+	}
+	if !strings.Contains(qAsc, `| sort by (_time asc)`) {
+		t.Errorf("expected ascending sort clause in query %q", qAsc)
+	}
+
+	qDefault, err := BuildSearchQuery(Filter{
+		Start: start,
+		End:   end,
+	})
+	if err != nil {
+		t.Fatalf("BuildSearchQuery(default) unexpected error: %v", err)
+	}
+	if !strings.Contains(qDefault, `| sort by (_time desc)`) {
+		t.Errorf("expected default descending sort clause in query %q", qDefault)
+	}
+
+	if _, err := BuildSearchQuery(Filter{
+		Start: start,
+		End:   end,
+		Order: "asc | delete",
+	}); err == nil {
+		t.Errorf("expected validation error for invalid order parameter")
+	}
+}
