@@ -42,6 +42,28 @@ func main() {
 		}
 	}()
 
+	// 若配置了 LOGLENS_ADMIN_USERNAME 与 LOGLENS_ADMIN_PASSWORD，则幂等引导初始管理员账号。
+	// 安全约束：绝不覆盖已存在的账号，且严禁在任何日志中打印密码。
+	if cfg.AdminUsername != "" && cfg.AdminPassword != "" {
+		passwordHash, err := server.HashPassword(cfg.AdminPassword)
+		if err != nil {
+			logger.Error("failed to hash initial admin password", "error", err)
+			os.Exit(1)
+		}
+		bootCtx, bootCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		created, err := st.BootstrapAdmin(bootCtx, cfg.AdminUsername, passwordHash)
+		bootCancel()
+		if err != nil {
+			logger.Error("failed to bootstrap initial admin user", "error", err, "username", cfg.AdminUsername)
+			os.Exit(1)
+		}
+		if created {
+			logger.Info("bootstrapped initial admin user", "username", cfg.AdminUsername)
+		} else {
+			logger.Info("initial admin user already exists; skipping bootstrap", "username", cfg.AdminUsername)
+		}
+	}
+
 	vlClient := victorialogs.NewClient(victorialogs.Options{
 		BaseURL:              cfg.VictoriaLogsURL,
 		QueryTimeout:         cfg.QueryTimeout,

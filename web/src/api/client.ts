@@ -2,16 +2,50 @@
 
 import type {
   APIErrorPayload,
+  AuthResponse,
   FacetsRequest,
   FacetsResponse,
   HealthResponse,
   HistogramRequest,
   HistogramResponse,
+  LoginRequest,
   MethodRankingRequest,
   MethodRankingResponse,
   SearchRequest,
   SearchResponse,
 } from '../types/api.ts';
+
+const CSRF_COOKIE_NAME = 'loglens_csrf';
+const CSRF_HEADER_NAME = 'X-CSRF-Token';
+
+// 全局 401 未认证回调：任意受保护接口返回 401 时触发，自动清空登录态并跳转至登录页
+let unauthorizedHandler: (() => void) | null = null;
+
+// 注册或注销全局 401 未认证回调
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+// 从 Cookie 字符串读取指定键的值（兼容浏览器与 Node 单元测试环境）
+export function readCookieValue(name: string, cookieSource?: string): string {
+  const raw =
+    cookieSource !== undefined
+      ? cookieSource
+      : typeof document !== 'undefined' && typeof document.cookie === 'string'
+        ? document.cookie
+        : '';
+  if (!raw) {
+    return '';
+  }
+  const prefix = `${name}=`;
+  for (const part of raw.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return '';
+}
 
 // 统一封装后端 HTTP 接口错误，便于界面按状态码展示明确提示
 export class ApiError extends Error {
@@ -30,12 +64,21 @@ export class ApiError extends Error {
 
 // 根据 HTTP 状态码与后端错误码生成清晰的中文诊断文案
 export function formatUserFriendlyError(status: number, code: string, detail: string): string {
+  if (status === 401 && code === 'invalid_credentials') {
+    return detail || '用户名或密码错误';
+  }
   const suffix = detail ? `（${detail}）` : '';
   switch (status) {
     case 400:
-      return `筛选参数无效${suffix}`;
+      return `请求参数无效${suffix}`;
+    case 401:
+      return detail || '登录状态已失效，请重新登录';
+    case 403:
+      return `无权执行该操作${suffix}`;
     case 429:
-      return `查询并发已达上限，请稍后重试${suffix}`;
+      return code === 'rate_limited'
+        ? detail || '登录尝试过于频繁，请稍后再试'
+        : `查询并发已达上限，请稍后重试${suffix}`;
     case 503:
       return `VictoriaLogs 服务当前不可用，请检查后端连接状态${suffix}`;
     case 504:
@@ -53,8 +96,8 @@ export function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
-// 解析错误响应体并抛出 ApiError
-async function parseErrorResponse(res: Response): Promise<never> {
+// 解析错误响应体并抛出 ApiError；当受保护接口返回 401 时触发全局未认证回调
+async function parseErrorResponse(res: Response, triggerUnauthorized: boolean): Promise<never> {
   let code = '';
   let detail = '';
   try {
@@ -69,7 +112,24 @@ async function parseErrorResponse(res: Response): Promise<never> {
     // 响应体非 JSON 时回退到状态文本
     detail = res.statusText || '';
   }
+
+  if (res.status === 401 && triggerUnauthorized && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
   throw new ApiError(res.status, code, detail);
+}
+
+// 构造写请求头，自动从 Cookie 读取并附加 CSRF 双重提交令牌
+function buildWriteHeaders(cookieSource?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  const csrfToken = readCookieValue(CSRF_COOKIE_NAME, cookieSource);
+  if (csrfToken) {
+    headers[CSRF_HEADER_NAME] = csrfToken;
+  }
+  return headers;
 }
 
 // 发送 JSON POST 请求到 LogLens 后端接口
@@ -77,34 +137,69 @@ async function postJSON<TReq, TRes>(
   path: string,
   payload: TReq,
   signal?: AbortSignal,
+  triggerUnauthorized = true,
 ): Promise<TRes> {
   const res = await fetch(path, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
+    credentials: 'same-origin',
+    headers: buildWriteHeaders(),
     body: JSON.stringify(payload),
     signal,
   });
 
   if (!res.ok) {
-    return parseErrorResponse(res);
+    return parseErrorResponse(res, triggerUnauthorized);
   }
   return (await res.json()) as TRes;
 }
 
-// 查询后端健康状态与运行环境（GET /api/health）
+// 查询后端健康状态与运行环境（GET /api/health，公开接口）
 export async function fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
   const res = await fetch('/api/health', {
     method: 'GET',
+    credentials: 'same-origin',
     headers: { Accept: 'application/json' },
     signal,
   });
   if (!res.ok) {
-    return parseErrorResponse(res);
+    return parseErrorResponse(res, false);
   }
   return (await res.json()) as HealthResponse;
+}
+
+// 查询当前已认证会话用户信息（GET /api/auth/me）
+export async function fetchCurrentUser(signal?: AbortSignal): Promise<AuthResponse> {
+  const res = await fetch('/api/auth/me', {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+  if (!res.ok) {
+    return parseErrorResponse(res, true);
+  }
+  return (await res.json()) as AuthResponse;
+}
+
+// 提交用户名密码登录（POST /api/auth/login）；登录接口 401 表示凭据错误，不触发全局跳出回调
+export function loginWithCredentials(
+  payload: LoginRequest,
+  signal?: AbortSignal,
+): Promise<AuthResponse> {
+  return postJSON<LoginRequest, AuthResponse>('/api/auth/login', payload, signal, false);
+}
+
+// 注销当前登录会话（POST /api/auth/logout）
+export async function logoutSession(signal?: AbortSignal): Promise<void> {
+  const res = await fetch('/api/auth/logout', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: buildWriteHeaders(),
+    signal,
+  });
+  if (!res.ok && res.status !== 401) {
+    return parseErrorResponse(res, false);
+  }
 }
 
 // 查询联动分面下拉候选项（POST /api/search/facets）

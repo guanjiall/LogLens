@@ -23,13 +23,25 @@ const (
 
 // User 表示 SQLite 中的本地 LogLens 用户/操作者记录。
 type User struct {
-	ID          int64     `json:"id"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name"`
-	Role        string    `json:"role"`
-	IsActive    bool      `json:"is_active"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID           int64      `json:"id"`
+	Username     string     `json:"username"`
+	DisplayName  string     `json:"display_name"`
+	PasswordHash string     `json:"-"`
+	Role         string     `json:"role"`
+	Enabled      bool       `json:"enabled"`
+	IsActive     bool       `json:"is_active"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
+}
+
+// Session 表示 SQLite 中持久化的登录会话记录（仅存储 Token 的 SHA-256 哈希，不存明文）。
+type Session struct {
+	ID        int64     `json:"id"`
+	UserID    int64     `json:"user_id"`
+	TokenHash string    `json:"-"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // AuditLogEntry 表示写入 SQLite 的可审计操作记录（例如日志检索）。
@@ -107,6 +119,28 @@ CREATE TABLE IF NOT EXISTS settings (
 	value TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
+`,
+	},
+	{
+		version: 2,
+		name:    "auth_users_and_sessions",
+		sql: `
+ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN last_login_at TEXT NOT NULL DEFAULT '';
+UPDATE users SET enabled = is_active;
+
+CREATE TABLE IF NOT EXISTS sessions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id INTEGER NOT NULL,
+	token_hash TEXT NOT NULL UNIQUE,
+	expires_at TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 `,
 	},
 }
@@ -235,8 +269,8 @@ func (s *Store) seedDefaults(ctx context.Context) error {
 
 	for _, u := range defaults {
 		if _, err := s.db.ExecContext(ctx, `
-INSERT OR IGNORE INTO users (username, display_name, role, is_active, created_at, updated_at)
-VALUES (?, ?, ?, 1, ?, ?)`,
+INSERT OR IGNORE INTO users (username, display_name, password_hash, role, enabled, is_active, created_at, updated_at, last_login_at)
+VALUES (?, ?, '', ?, 1, 1, ?, ?, '')`,
 			u.username, u.displayName, u.role, now, now,
 		); err != nil {
 			return fmt.Errorf("seed default user %q: %w", u.username, err)
@@ -246,28 +280,267 @@ VALUES (?, ?, ?, 1, ?, ?)`,
 	return nil
 }
 
+// BootstrapAdmin 在数据库中按用户名幂等创建初始管理员账号；
+// 若该用户名已存在则不做任何覆盖，返回 created=false。
+func (s *Store) BootstrapAdmin(ctx context.Context, username, passwordHash string) (bool, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return false, fmt.Errorf("admin username must not be empty")
+	}
+	if strings.TrimSpace(passwordHash) == "" {
+		return false, fmt.Errorf("admin password hash must not be empty")
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, `
+INSERT OR IGNORE INTO users (
+	username, display_name, password_hash, role, enabled, is_active, created_at, updated_at, last_login_at
+) VALUES (?, ?, ?, ?, 1, 1, ?, ?, '')`,
+		username, username, passwordHash, RoleAdmin, now, now,
+	)
+	if err != nil {
+		return false, fmt.Errorf("bootstrap admin user %q: %w", username, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("check bootstrap admin rows affected: %w", err)
+	}
+	return affected > 0, nil
+}
+
+// CreateUser 在 SQLite 中创建新的本地认证用户（密码哈希须由调用方使用 bcrypt 等安全算法生成）。
+func (s *Store) CreateUser(ctx context.Context, username, displayName, passwordHash, role string, enabled bool) (*User, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return nil, fmt.Errorf("username must not be empty")
+	}
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = username
+	}
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role != RoleAdmin && role != RoleViewer {
+		return nil, fmt.Errorf("invalid role %q", role)
+	}
+
+	enabledInt := 0
+	if enabled {
+		enabledInt = 1
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, `
+INSERT INTO users (
+	username, display_name, password_hash, role, enabled, is_active, created_at, updated_at, last_login_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')`,
+		username, displayName, passwordHash, role, enabledInt, enabledInt, now, now,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create user %q: %w", username, err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("read created user id: %w", err)
+	}
+	return s.GetUserByID(ctx, id)
+}
+
 // GetUserByUsername 按用户名查询本地用户记录。
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, error) {
-	var (
-		u         User
-		isActive  int
-		createdAt string
-		updatedAt string
-	)
-	err := s.db.QueryRowContext(ctx, `
-SELECT id, username, display_name, role, is_active, created_at, updated_at
-FROM users WHERE username = ?`, strings.TrimSpace(username)).Scan(
-		&u.ID, &u.Username, &u.DisplayName, &u.Role, &isActive, &createdAt, &updatedAt,
-	)
+	row := s.db.QueryRowContext(ctx, `
+SELECT id, username, display_name, password_hash, role, enabled, created_at, updated_at, last_login_at
+FROM users WHERE username = ?`, strings.TrimSpace(username))
+	u, err := scanUserRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("query user %q: %w", username, err)
 	}
-	u.IsActive = isActive == 1
+	return u, nil
+}
+
+// GetUserByID 按主键 ID 查询本地用户记录。
+func (s *Store) GetUserByID(ctx context.Context, id int64) (*User, error) {
+	row := s.db.QueryRowContext(ctx, `
+SELECT id, username, display_name, password_hash, role, enabled, created_at, updated_at, last_login_at
+FROM users WHERE id = ?`, id)
+	u, err := scanUserRow(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query user id %d: %w", id, err)
+	}
+	return u, nil
+}
+
+// ListUsers 返回所有本地用户列表（按 ID 升序，JSON 序列化时不会输出密码哈希）。
+func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, username, display_name, password_hash, role, enabled, created_at, updated_at, last_login_at
+FROM users ORDER BY id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	defer rows.Close()
+
+	users := make([]User, 0)
+	for rows.Next() {
+		u, err := scanUserRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan user row: %w", err)
+		}
+		users = append(users, *u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate users: %w", err)
+	}
+	return users, nil
+}
+
+// SetUserEnabled 启用或禁用指定用户账号（同时同步 enabled 与 is_active 字段）。
+func (s *Store) SetUserEnabled(ctx context.Context, username string, enabled bool) error {
+	enabledInt := 0
+	if enabled {
+		enabledInt = 1
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, `
+UPDATE users SET enabled = ?, is_active = ?, updated_at = ? WHERE username = ?`,
+		enabledInt, enabledInt, now, strings.TrimSpace(username),
+	)
+	if err != nil {
+		return fmt.Errorf("update user %q enabled state: %w", username, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check updated user rows: %w", err)
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// UpdateUserLastLogin 更新用户的最近登录时间与更新时间。
+func (s *Store) UpdateUserLastLogin(ctx context.Context, userID int64, at time.Time) error {
+	ts := at.UTC().Format(time.RFC3339Nano)
+	_, err := s.db.ExecContext(ctx, `
+UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`,
+		ts, ts, userID,
+	)
+	if err != nil {
+		return fmt.Errorf("update last_login_at for user %d: %w", userID, err)
+	}
+	return nil
+}
+
+// CreateSession 在 SQLite 中创建新的登录会话（tokenHash 必须为哈希摘要，严禁存储明文 Token）。
+func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash string, createdAt, expiresAt time.Time) error {
+	if strings.TrimSpace(tokenHash) == "" {
+		return fmt.Errorf("session token hash must not be empty")
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO sessions (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+		userID,
+		tokenHash,
+		expiresAt.UTC().Format(time.RFC3339Nano),
+		createdAt.UTC().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return fmt.Errorf("create session: %w", err)
+	}
+	return nil
+}
+
+// GetSessionWithUser 根据 Token 哈希联表查询会话及其关联的用户信息。
+func (s *Store) GetSessionWithUser(ctx context.Context, tokenHash string) (*Session, *User, error) {
+	var (
+		sess          Session
+		u             User
+		sessExpiresAt string
+		sessCreatedAt string
+		enabledInt    int
+		userCreatedAt string
+		userUpdatedAt string
+		lastLoginAt   string
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT s.id, s.user_id, s.token_hash, s.expires_at, s.created_at,
+       u.id, u.username, u.display_name, u.password_hash, u.role, u.enabled, u.created_at, u.updated_at, u.last_login_at
+FROM sessions s
+JOIN users u ON u.id = s.user_id
+WHERE s.token_hash = ?`, tokenHash).Scan(
+		&sess.ID, &sess.UserID, &sess.TokenHash, &sessExpiresAt, &sessCreatedAt,
+		&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role, &enabledInt, &userCreatedAt, &userUpdatedAt, &lastLoginAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("query session with user: %w", err)
+	}
+	sess.ExpiresAt, _ = time.Parse(time.RFC3339Nano, sessExpiresAt)
+	sess.CreatedAt, _ = time.Parse(time.RFC3339Nano, sessCreatedAt)
+	u.Enabled = enabledInt == 1
+	u.IsActive = u.Enabled
+	u.CreatedAt, _ = time.Parse(time.RFC3339Nano, userCreatedAt)
+	u.UpdatedAt, _ = time.Parse(time.RFC3339Nano, userUpdatedAt)
+	if strings.TrimSpace(lastLoginAt) != "" {
+		if t, parseErr := time.Parse(time.RFC3339Nano, lastLoginAt); parseErr == nil {
+			u.LastLoginAt = &t
+		}
+	}
+	return &sess, &u, nil
+}
+
+// DeleteSessionByTokenHash 按 Token 哈希删除指定会话（用于登出或过期清理）。
+func (s *Store) DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error {
+	if strings.TrimSpace(tokenHash) == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
+	if err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	return nil
+}
+
+// DeleteExpiredSessions 清理所有已过期的会话记录。
+func (s *Store) DeleteExpiredSessions(ctx context.Context, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("delete expired sessions: %w", err)
+	}
+	return nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanUserRow(scanner rowScanner) (*User, error) {
+	var (
+		u           User
+		enabledInt  int
+		createdAt   string
+		updatedAt   string
+		lastLoginAt string
+	)
+	if err := scanner.Scan(
+		&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role, &enabledInt, &createdAt, &updatedAt, &lastLoginAt,
+	); err != nil {
+		return nil, err
+	}
+	u.Enabled = enabledInt == 1
+	u.IsActive = u.Enabled
 	u.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
 	u.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
+	if strings.TrimSpace(lastLoginAt) != "" {
+		if t, parseErr := time.Parse(time.RFC3339Nano, lastLoginAt); parseErr == nil {
+			u.LastLoginAt = &t
+		}
+	}
 	return &u, nil
 }
 

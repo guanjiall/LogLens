@@ -230,3 +230,55 @@ func TestEnsureSQLiteDir(t *testing.T) {
 		t.Fatalf("EnsureSQLiteDir(:memory:) unexpected error: %v", err)
 	}
 }
+
+func TestLoadAuthConfigAndValidation(t *testing.T) {
+	t.Run("valid auth env overrides", func(t *testing.T) {
+		t.Setenv("LOGLENS_ADMIN_USERNAME", "demo-admin")
+		t.Setenv("LOGLENS_ADMIN_PASSWORD", "Synthetic-Pass-123!")
+		t.Setenv("LOGLENS_SESSION_TTL", "12h")
+		t.Setenv("LOGLENS_COOKIE_SECURE", "TRUE")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() unexpected error: %v", err)
+		}
+		if cfg.AdminUsername != "demo-admin" || cfg.AdminPassword != "Synthetic-Pass-123!" {
+			t.Errorf("unexpected admin bootstrap config: username=%q", cfg.AdminUsername)
+		}
+		if cfg.SessionTTL != 12*time.Hour {
+			t.Errorf("SessionTTL = %v, want 12h", cfg.SessionTTL)
+		}
+		if cfg.CookieSecure != "true" {
+			t.Errorf("CookieSecure = %q, want true", cfg.CookieSecure)
+		}
+	})
+
+	t.Run("rejects mismatched admin username and password", func(t *testing.T) {
+		t.Setenv("LOGLENS_ADMIN_USERNAME", "demo-admin")
+		t.Setenv("LOGLENS_ADMIN_PASSWORD", "")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when only LOGLENS_ADMIN_USERNAME is set")
+		}
+
+		t.Setenv("LOGLENS_ADMIN_USERNAME", "")
+		t.Setenv("LOGLENS_ADMIN_PASSWORD", "Synthetic-Pass-123!")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when only LOGLENS_ADMIN_PASSWORD is set")
+		}
+	})
+
+	t.Run("rejects invalid session ttl and cookie secure mode", func(t *testing.T) {
+		t.Setenv("LOGLENS_ADMIN_USERNAME", "")
+		t.Setenv("LOGLENS_ADMIN_PASSWORD", "")
+		t.Setenv("LOGLENS_SESSION_TTL", "10s")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when LOGLENS_SESSION_TTL < 1m")
+		}
+
+		t.Setenv("LOGLENS_SESSION_TTL", "24h")
+		t.Setenv("LOGLENS_COOKIE_SECURE", "always")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for invalid LOGLENS_COOKIE_SECURE")
+		}
+	})
+}

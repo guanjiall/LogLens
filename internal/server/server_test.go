@@ -120,13 +120,13 @@ func TestEmbeddedSPAServingAndFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown api route returns JSON 404", func(t *testing.T) {
+	t.Run("unknown api route requires authentication and returns JSON 401 when unauthenticated", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/unknown", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("GET /api/v1/unknown status = %d, want 404", rec.Code)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("GET /api/v1/unknown status = %d, want 401", rec.Code)
 		}
 		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
 			t.Errorf("Content-Type = %q, want application/json", ct)
