@@ -21,7 +21,7 @@ const (
 	defaultFacetLimit     = 200
 )
 
-// SearchRequest defines the JSON payload accepted by POST /api/search.
+// SearchRequest 定义 POST /api/search 接口接收的 JSON 请求体。
 type SearchRequest struct {
 	Start      string `json:"start"`
 	End        string `json:"end"`
@@ -37,13 +37,13 @@ type SearchRequest struct {
 	Offset     int    `json:"offset"`
 }
 
-// TimeRangeMetadata reports the resolved UTC time bounds applied to a query.
+// TimeRangeMetadata 返回应用于本次查询的规范 UTC 时间范围。
 type TimeRangeMetadata struct {
 	Start string `json:"start"`
 	End   string `json:"end"`
 }
 
-// SearchResponse defines the JSON response returned by POST /api/search.
+// SearchResponse 定义 POST /api/search 接口返回的 JSON 响应体。
 type SearchResponse struct {
 	Items     []LogItem         `json:"items"`
 	Total     int64             `json:"total"`
@@ -54,7 +54,7 @@ type SearchResponse struct {
 	TimeRange TimeRangeMetadata `json:"time_range"`
 }
 
-// FacetsRequest defines the JSON payload accepted by POST /api/search/facets.
+// FacetsRequest 定义 POST /api/search/facets 接口接收的 JSON 请求体。
 type FacetsRequest struct {
 	Start      string `json:"start"`
 	End        string `json:"end"`
@@ -65,8 +65,8 @@ type FacetsRequest struct {
 	Level      string `json:"level"`
 }
 
-// FacetsResponse defines the JSON response returned by POST /api/search/facets.
-// All facet slices are guaranteed to be non-nil JSON arrays ([]), never null.
+// FacetsResponse 定义 POST /api/search/facets 接口返回的 JSON 响应体。
+// 所有分面切片均保证序列化为非 nil 的 JSON 数组（[]），绝不返回 null。
 type FacetsResponse struct {
 	Environments []victorialogs.FacetValue `json:"environments"`
 	Services     []victorialogs.FacetValue `json:"services"`
@@ -136,7 +136,7 @@ func (a *apiHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	filterSummary := summarizeFilter(filter)
 
-	// Fetch limit+1 rows so we can accurately determine has_more.
+	// 拉取 limit+1 条记录，以便准确判断是否还有更多数据（has_more）。
 	fetchLimit := filter.Limit + 1
 	queryStr, err := logsql.BuildSearchQueryWithLimit(filter, fetchLimit)
 	if err != nil {
@@ -235,12 +235,12 @@ func (a *apiHandler) handleSearchFacets(w http.ResponseWriter, r *http.Request) 
 		filter logsql.Filter
 	}
 
-	// Hierarchical facet scoping:
-	// - environments: scoped to time range
-	// - services: scoped to time range + env
-	// - controllers: scoped to time range + env + service
-	// - methods: linked/filtered to selected env + service + controller
-	// - levels: scoped to time range + env + service + controller + method
+	// 层级分面作用域：
+	// - environments：限定在时间范围内
+	// - services：限定在时间范围 + env 内
+	// - controllers：限定在时间范围 + env + service 内
+	// - methods：与已选 env + service + controller 联动过滤
+	// - levels：限定在时间范围 + env + service + controller + method 内
 	specs := []facetSpec{
 		{
 			field: logsql.FieldEnv,
@@ -336,7 +336,7 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 		}
 		return fmt.Errorf("invalid JSON request body: %w", err)
 	}
-	// Ensure no trailing garbage after the JSON object
+	// 确保 JSON 对象后不存在多余的尾随内容
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("request body must contain a single JSON object")
 	}

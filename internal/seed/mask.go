@@ -9,8 +9,8 @@ const (
 	RedactedBearerValue = "Bearer ***REDACTED***"
 )
 
-// MaskSensitiveMap returns a deep copy of input with sensitive fields masked.
-// It masks keys such as Authorization, password, token, phone, cardNo, secret, and cookie.
+// MaskSensitiveMap 返回输入 map 的深拷贝，并对敏感字段执行脱敏处理。
+// 支持对 Authorization、password、token、phone、cardNo、secret、cookie 等键进行脱敏。
 func MaskSensitiveMap(input map[string]any) map[string]any {
 	if input == nil {
 		return nil

@@ -164,7 +164,7 @@ func TestBuildFilterQuery_InjectionPrevention(t *testing.T) {
 			if !strings.Contains(q, tc.wantMatch) {
 				t.Errorf("query = %q, want substring %q", q, tc.wantMatch)
 			}
-			// Verify no unquoted pipe exists in filter-only query
+			// 验证纯过滤查询中不存在未加引号的管道符
 			inQuote := false
 			escaped := false
 			for _, r := range q {

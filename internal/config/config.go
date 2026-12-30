@@ -22,7 +22,7 @@ const (
 	MaxAllowedConcurrentQueries = 1024
 )
 
-// Config holds runtime configuration for the LogLens server.
+// Config 保存 LogLens 服务的运行时配置。
 type Config struct {
 	Addr                 string
 	VictoriaLogsURL      string
@@ -33,7 +33,7 @@ type Config struct {
 	MaxConcurrentQueries int
 }
 
-// Load reads configuration from environment variables with safe defaults.
+// Load 从环境变量加载配置，并为未设置的项应用安全默认值。
 func Load() (Config, error) {
 	queryTimeout, err := envDurationOrDefault("LOGLENS_QUERY_TIMEOUT", DefaultQueryTimeout)
 	if err != nil {
@@ -61,7 +61,7 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-// Validate checks that required configuration fields are well-formed.
+// Validate 校验必填配置项的格式与取值范围是否合法。
 func (c Config) Validate() error {
 	if strings.TrimSpace(c.Addr) == "" {
 		return fmt.Errorf("LOGLENS_ADDR must not be empty")
@@ -93,8 +93,8 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// EnsureSQLiteDir ensures the parent directory for SQLitePath exists.
-// In-memory SQLite DSNs (e.g. ":memory:") are skipped.
+// EnsureSQLiteDir 确保 SQLitePath 所在的父目录已创建。
+// 内存模式 SQLite DSN（例如 ":memory:"）将被跳过。
 func (c Config) EnsureSQLiteDir() error {
 	if c.SQLitePath == ":memory:" || strings.HasPrefix(c.SQLitePath, "file::memory:") {
 		return nil

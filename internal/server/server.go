@@ -14,10 +14,10 @@ import (
 	"github.com/guanjiall/LogLens/internal/victorialogs"
 )
 
-// Version is set at build time via -ldflags.
+// Version 在构建时通过 -ldflags 注入。
 var Version = "0.1.0-dev"
 
-// Dependencies injects optional backend clients and stores into the HTTP handler.
+// Dependencies 向 HTTP 处理器注入可选的后端客户端与存储依赖。
 type Dependencies struct {
 	VictoriaLogs *victorialogs.Client
 	Store        *store.Store
@@ -35,12 +35,12 @@ type errorResponse struct {
 	Code  string `json:"code,omitempty"`
 }
 
-// NewHandler constructs the HTTP handler serving /healthz, /api/*, and the embedded SPA.
+// NewHandler 构造提供 /healthz、/api/* 以及内嵌 SPA 静态资源的 HTTP 处理器。
 func NewHandler(cfg config.Config, webFS fs.FS, logger *slog.Logger) http.Handler {
 	return NewHandlerWithDeps(cfg, webFS, logger, Dependencies{})
 }
 
-// NewHandlerWithDeps constructs the HTTP handler with explicit backend dependencies.
+// NewHandlerWithDeps 使用显式传入的后端依赖构造 HTTP 处理器。
 func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, deps Dependencies) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -74,7 +74,7 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	mux.HandleFunc("POST /api/search", api.handleSearch)
 	mux.HandleFunc("POST /api/search/facets", api.handleSearchFacets)
 
-	// Reserve /api/* namespace for upcoming PR 3-6 endpoints instead of falling back to index.html.
+	// 为后续 PR 3-6 的接口预留 /api/* 命名空间，避免未知 API 路由回退到 index.html。
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "api endpoint not found")
 	})
@@ -117,7 +117,7 @@ func newSPAHandler(webFS fs.FS, logger *slog.Logger) http.Handler {
 			return
 		}
 
-		// Client-side SPA routing fallback to index.html
+		// 客户端 SPA 路由回退到 index.html
 		indexBytes, err := fs.ReadFile(distFS, "index.html")
 		if err != nil {
 			logger.Error("failed to read embedded index.html", "error", err)

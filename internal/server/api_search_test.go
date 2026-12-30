@@ -58,7 +58,7 @@ func TestSearchAPI_ChineseKeywordNormalizationAndAuditLog(t *testing.T) {
 		}
 		capturedQuery = r.FormValue("query")
 		w.WriteHeader(http.StatusOK)
-		// Simulate VictoriaLogs flattened JSON-line output for a canonical LogLens error entry
+		// 模拟 VictoriaLogs 针对规范 LogLens 错误日志输出的扁平化 JSON-line 数据
 		_, _ = w.Write([]byte(`{"_time":"2026-06-15T11:30:00Z","_msg":"订单创建失败: Order creation failed for ORD-DEMO-000001","severity_text":"ERROR","deployment.environment.name":"prod","service.name":"order-service","service.instance.id":"order-service-pod-a1","app.controller":"OrderController","app.controller_class":"com.demo.order.controller.OrderController","app.handler_method":"createOrder","app.handler_signature":"OrderController#createOrder(CreateOrderRequest)","http.route":"/api/v1/orders","http.request.method":"POST","http.response.status_code":"503","duration_ms":"3210","request_id":"req-demo-abc123","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","exception.type":"com.demo.order.exception.OrderCreationException","exception.message":"订单创建失败: unable to finalize order","exception.stacktrace":"OrderCreationException\n\tat OrderOrchestrator.java:214","code.filepath":"OrderOrchestrator.java","code.lineno":"214","http.request.path":"/api/v1/orders","http.request.headers.Content-Type":"application/json","http.request.headers.Authorization":"***MASKED***","http.request.body.orderId":"ORD-DEMO-000001","http.response.headers.Content-Type":"application/json","http.response.body.code":"SERVICE_UNAVAILABLE"}` + "\n"))
 	}))
 	defer vlSrv.Close()
@@ -87,7 +87,7 @@ func TestSearchAPI_ChineseKeywordNormalizationAndAuditLog(t *testing.T) {
 		t.Fatalf("POST /api/search status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify safe LogsQL query sent to VictoriaLogs
+	// 验证发送给 VictoriaLogs 的安全 LogsQL 查询语句
 	for _, want := range []string{
 		`deployment.environment.name:="prod"`,
 		`service.name:="order-service"`,
@@ -140,7 +140,7 @@ func TestSearchAPI_ChineseKeywordNormalizationAndAuditLog(t *testing.T) {
 		t.Fatalf("expected reconstructed http.response, got %+v", item.HTTPResponse)
 	}
 
-	// Verify audit log was persisted in SQLite
+	// 验证审计日志已持久化写入 SQLite
 	audits, err := st.ListAuditLogs(context.Background(), 10)
 	if err != nil {
 		t.Fatalf("ListAuditLogs: %v", err)
@@ -165,7 +165,7 @@ func TestSearchAPI_PaginationHasMoreAndTotal(t *testing.T) {
 			_, _ = w.Write([]byte("{\"total\":\"42\"}\n"))
 			return
 		}
-		// Return 3 rows for limit=2 (limit+1 fetch)
+		// 当 limit=2 时返回 3 条记录（limit+1 拉取策略）
 		_, _ = w.Write([]byte(
 			"{\"_time\":\"2026-06-15T11:30:00Z\",\"_msg\":\"支付回调验签异常 1\"}\n" +
 				"{\"_time\":\"2026-06-15T11:29:00Z\",\"_msg\":\"支付回调验签异常 2\"}\n" +
@@ -202,7 +202,7 @@ func TestSearchAPI_EmptyResultsReturnsEmptyArraysNeverNull(t *testing.T) {
 
 	h, _ := newTestHandler(t, vlSrv.URL, 2*time.Second, 8)
 
-	// POST /api/search empty
+	// POST /api/search 空结果校验
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`)))
 	if rec.Code != http.StatusOK {
@@ -212,7 +212,7 @@ func TestSearchAPI_EmptyResultsReturnsEmptyArraysNeverNull(t *testing.T) {
 		t.Errorf("expected \"items\":[] in raw JSON, got: %s", rec.Body.String())
 	}
 
-	// POST /api/search/facets empty
+	// POST /api/search/facets 空结果校验
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/api/search/facets", strings.NewReader(`{}`)))
 	if rec2.Code != http.StatusOK {
@@ -271,7 +271,7 @@ func TestFacetsAPI_LinksMethodsToSelectedControllerAndService(t *testing.T) {
 		t.Errorf("unexpected methods facets: %+v", resp.Methods)
 	}
 
-	// Verify methods facet query is strictly linked to selected env, service, and controller
+	// 验证 methods 分面查询严格联动已选的 env、service 和 controller
 	methodQuery := queriesByField["app.handler_method"]
 	for _, want := range []string{
 		`deployment.environment.name:="prod"`,
@@ -283,7 +283,7 @@ func TestFacetsAPI_LinksMethodsToSelectedControllerAndService(t *testing.T) {
 		}
 	}
 
-	// Verify controllers facet query is scoped to env+service, NOT controller itself
+	// 验证 controllers 分面查询仅限定在 env+service 范围内，不受 controller 自身过滤影响
 	ctrlQuery := queriesByField["app.controller"]
 	if strings.Contains(ctrlQuery, "app.controller:=") {
 		t.Errorf("controllers facet query should not filter by controller itself: %q", ctrlQuery)

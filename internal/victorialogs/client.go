@@ -19,11 +19,11 @@ import (
 const (
 	defaultQueryTimeout         = 10 * time.Second
 	defaultMaxConcurrentQueries = 16
-	maxScannerLineBytes         = 4 * 1024 * 1024 // 4 MiB for long stacktraces / HTTP bodies
+	maxScannerLineBytes         = 4 * 1024 * 1024 // 4 MiB，用于容纳较长的异常堆栈或 HTTP 报文体
 	maxErrorBodyBytes           = 2048
 )
 
-// Options configures a VictoriaLogs HTTP client.
+// Options 用于配置 VictoriaLogs HTTP 客户端。
 type Options struct {
 	BaseURL              string
 	QueryTimeout         time.Duration
@@ -31,13 +31,13 @@ type Options struct {
 	HTTPClient           *http.Client
 }
 
-// FacetValue represents a distinct field value and its hit count returned by VictoriaLogs.
+// FacetValue 表示 VictoriaLogs 返回的去重字段值及其命中次数。
 type FacetValue struct {
 	Value string `json:"value"`
 	Hits  int64  `json:"hits"`
 }
 
-// Client communicates with an internal-only VictoriaLogs instance over HTTP.
+// Client 通过 HTTP 与仅限内网访问的 VictoriaLogs 实例通信。
 type Client struct {
 	baseURL      string
 	httpClient   *http.Client
@@ -45,7 +45,7 @@ type Client struct {
 	sem          chan struct{}
 }
 
-// NewClient constructs a VictoriaLogs HTTP client with safe timeout and concurrency defaults.
+// NewClient 构造带有安全超时和并发默认限制的 VictoriaLogs HTTP 客户端。
 func NewClient(opts Options) *Client {
 	timeout := opts.QueryTimeout
 	if timeout <= 0 {
@@ -75,8 +75,8 @@ func NewClient(opts Options) *Client {
 	}
 }
 
-// Query executes a LogsQL query against /select/logsql/query and parses the NDJSON response.
-// An empty response returns an empty non-nil slice and no error.
+// Query 针对 /select/logsql/query 执行 LogsQL 查询并解析 NDJSON 响应。
+// 空响应会返回非 nil 的空切片且不报错。
 func (c *Client) Query(ctx context.Context, logsqlQuery string, limit int) ([]map[string]any, error) {
 	if strings.TrimSpace(logsqlQuery) == "" {
 		return nil, &Error{
@@ -130,8 +130,8 @@ func (c *Client) Query(ctx context.Context, logsqlQuery string, limit int) ([]ma
 	return rows, nil
 }
 
-// Count executes a LogsQL count stats query (e.g. `<filter> | stats count() as total`)
-// and returns the integer total.
+// Count 执行 LogsQL 计数统计查询（例如 `<filter> | stats count() as total`）
+// 并返回整数形式的总条数。
 func (c *Client) Count(ctx context.Context, countQuery string) (int64, error) {
 	rows, err := c.Query(ctx, countQuery, 1)
 	if err != nil {
@@ -154,8 +154,8 @@ type fieldValuesResponse struct {
 	} `json:"values"`
 }
 
-// FieldValues queries /select/logsql/field_values for distinct values of fieldName
-// matching filterQuery. Returns an empty non-nil slice when no values match.
+// FieldValues 调用 /select/logsql/field_values 查询满足 filterQuery 的 fieldName 去重值列表。
+// 当无匹配值时返回非 nil 的空切片。
 func (c *Client) FieldValues(ctx context.Context, filterQuery, fieldName string, limit int) ([]FacetValue, error) {
 	if strings.TrimSpace(filterQuery) == "" || strings.TrimSpace(fieldName) == "" {
 		return nil, &Error{
@@ -215,7 +215,7 @@ func (c *Client) doFormPost(ctx context.Context, endpointPath string, form url.V
 		}
 	}
 
-	// Enforce max concurrent queries via non-blocking semaphore.
+	// 通过非阻塞信号量强制执行最大并发查询数限制。
 	select {
 	case c.sem <- struct{}{}:
 		defer func() { <-c.sem }()

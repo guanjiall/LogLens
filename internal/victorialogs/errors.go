@@ -5,7 +5,7 @@ import (
 	"net/http"
 )
 
-// ErrorKind categorizes VictoriaLogs client and upstream failures for HTTP mapping.
+// ErrorKind 对 VictoriaLogs 客户端及上游故障进行分类，用于映射到标准 HTTP 状态码。
 type ErrorKind string
 
 const (
@@ -16,7 +16,7 @@ const (
 	KindForbidden       ErrorKind = "forbidden"
 )
 
-// Error is a typed error returned by the VictoriaLogs client with deterministic HTTP status mapping.
+// Error 是 VictoriaLogs 客户端返回的类型化错误，具有确定性的 HTTP 状态码映射。
 type Error struct {
 	Kind    ErrorKind
 	Message string
@@ -34,7 +34,7 @@ func (e *Error) Unwrap() error {
 	return e.Cause
 }
 
-// HTTPStatus maps the typed VictoriaLogs error to the appropriate HTTP response status code.
+// HTTPStatus 将类型化的 VictoriaLogs 错误映射为对应的 HTTP 响应状态码。
 func (e *Error) HTTPStatus() int {
 	switch e.Kind {
 	case KindUnavailable:

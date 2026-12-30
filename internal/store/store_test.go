@@ -14,7 +14,7 @@ func TestOpenMigrateAndIdempotency(t *testing.T) {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}
 
-	// Verify default local users are seeded without secrets
+	// 验证默认本地用户已初始化且不包含硬编码密钥
 	viewer, err := st.GetUserByUsername(context.Background(), DefaultLocalViewer)
 	if err != nil {
 		t.Fatalf("GetUserByUsername(viewer): %v", err)
@@ -35,14 +35,14 @@ func TestOpenMigrateAndIdempotency(t *testing.T) {
 		t.Fatalf("Close() unexpected error: %v", err)
 	}
 
-	// Re-open the same file to verify migrations are idempotent
+	// 重新打开同一数据库文件以验证迁移具备幂等性
 	st2, err := Open(dbPath)
 	if err != nil {
 		t.Fatalf("re-Open() unexpected error: %v", err)
 	}
 	defer st2.Close()
 
-	// Verify settings CRUD works on re-opened DB
+	// 验证重新打开后的数据库可正常读写系统配置
 	if err := st2.SetSetting(context.Background(), "default_time_range", "24h"); err != nil {
 		t.Fatalf("SetSetting(): %v", err)
 	}

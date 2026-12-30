@@ -8,21 +8,21 @@ import (
 	"github.com/guanjiall/LogLens/internal/logsql"
 )
 
-// HTTPRequestSnapshot holds reconstructed HTTP request details from flattened VictoriaLogs fields.
+// HTTPRequestSnapshot 保存从 VictoriaLogs 扁平化字段还原出的 HTTP 请求详情。
 type HTTPRequestSnapshot struct {
 	Path    string            `json:"path,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Body    any               `json:"body,omitempty"`
 }
 
-// HTTPResponseSnapshot holds reconstructed HTTP response details from flattened VictoriaLogs fields.
+// HTTPResponseSnapshot 保存从 VictoriaLogs 扁平化字段还原出的 HTTP 响应详情。
 type HTTPResponseSnapshot struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	Body    any               `json:"body,omitempty"`
 }
 
-// LogItem is the normalized JSON representation of a single log entry returned by POST /api/search.
-// It preserves all canonical LogLens schema fields and reconstructs nested http.request/http.response objects.
+// LogItem 是 POST /api/search 返回的单条日志的规范化 JSON 表示。
+// 它保留所有 LogLens 规范 Schema 字段，并还原嵌套的 http.request / http.response 对象。
 type LogItem struct {
 	Time                string                `json:"_time"`
 	Message             string                `json:"_msg"`
@@ -82,8 +82,8 @@ var canonicalKeys = map[string]bool{
 	"http.response":                 true,
 }
 
-// NormalizeLogRecord converts a raw VictoriaLogs record (which flattens nested JSON fields
-// into dot-separated keys and stringifies numbers) into a structured LogItem.
+// NormalizeLogRecord 将 VictoriaLogs 原始记录（嵌套 JSON 字段已被展平为点分键，
+// 且数值可能被转为字符串）转换为结构化的 LogItem。
 func NormalizeLogRecord(raw map[string]any) LogItem {
 	item := LogItem{
 		Time:                asString(raw[logsql.FieldTime]),
@@ -145,7 +145,7 @@ func reconstructHTTPRequest(raw map[string]any) *HTTPRequestSnapshot {
 	snap := &HTTPRequestSnapshot{}
 	hasData := false
 
-	// Support already-nested http.request map if returned directly.
+	// 兼容直接返回已嵌套 http.request 对象的情况。
 	if nested, ok := raw["http.request"].(map[string]any); ok {
 		if p := asString(nested["path"]); p != "" {
 			snap.Path = p
@@ -164,9 +164,9 @@ func reconstructHTTPRequest(raw map[string]any) *HTTPRequestSnapshot {
 		}
 	}
 
-	// Reconstruct from VictoriaLogs flattened keys:
-	// http.request.path, http.request.headers.<name>, http.request.body.<field> or http.request.body.
-	// Note: http.request.method is a canonical top-level field and excluded here.
+	// 从 VictoriaLogs 扁平化键中还原结构：
+	// http.request.path、http.request.headers.<name>、http.request.body.<field> 或 http.request.body。
+	// 注意：http.request.method 为规范顶层字段，此处不重复归入。
 	bodyMap := make(map[string]any)
 	for k, v := range raw {
 		switch {
@@ -209,7 +209,7 @@ func reconstructHTTPResponse(raw map[string]any) *HTTPResponseSnapshot {
 	snap := &HTTPResponseSnapshot{}
 	hasData := false
 
-	// Support already-nested http.response map if returned directly.
+	// 兼容直接返回已嵌套 http.response 对象的情况。
 	if nested, ok := raw["http.response"].(map[string]any); ok {
 		if hdrs, ok := nested["headers"].(map[string]any); ok && len(hdrs) > 0 {
 			snap.Headers = make(map[string]string, len(hdrs))
@@ -224,9 +224,9 @@ func reconstructHTTPResponse(raw map[string]any) *HTTPResponseSnapshot {
 		}
 	}
 
-	// Reconstruct from VictoriaLogs flattened keys:
-	// http.response.headers.<name>, http.response.body.<field> or http.response.body.
-	// Note: http.response.status_code is a canonical top-level field and excluded here.
+	// 从 VictoriaLogs 扁平化键中还原结构：
+	// http.response.headers.<name>、http.response.body.<field> 或 http.response.body。
+	// 注意：http.response.status_code 为规范顶层字段，此处不重复归入。
 	bodyMap := make(map[string]any)
 	for k, v := range raw {
 		switch {

@@ -6,7 +6,7 @@ services:
       - "-storageDataPath=/victoria-logs-data"
       - "-retentionPeriod=${VICTORIALOGS_RETENTION_PERIOD:-14d}"
       - "-httpListenAddr=:9428"
-    # SECURITY: VictoriaLogs is strictly internal-only. Never add a `ports:` mapping here.
+    # 安全约束：VictoriaLogs 仅限内部网络访问，切勿在此处添加 `ports:` 端口映射。
     volumes:
       - victorialogs-data:/victoria-logs-data
     networks:

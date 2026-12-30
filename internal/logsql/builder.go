@@ -7,14 +7,14 @@ import (
 	"unicode/utf8"
 )
 
-// Canonical LogLens / VictoriaLogs schema field names (aligned with PR 1).
+// LogLens / VictoriaLogs 规范 Schema 字段名（与 PR 1 保持一致）。
 const (
-	// Low-cardinality stream fields.
+	// 低基数流字段（stream fields）。
 	FieldEnv      = "deployment.environment.name"
 	FieldService  = "service.name"
 	FieldInstance = "service.instance.id"
 
-	// Indexed application, HTTP, trace, severity, and exception fields.
+	// 已索引的应用、HTTP、链路追踪、日志级别和异常字段。
 	FieldController          = "app.controller"
 	FieldControllerClass     = "app.controller_class"
 	FieldMethod              = "app.handler_method"
@@ -59,7 +59,7 @@ var allowedLevels = map[string]bool{
 	"FATAL": true,
 }
 
-// ValidationError represents an invalid user-supplied search or facet parameter.
+// ValidationError 表示用户传入的搜索或分面参数不合法。
 type ValidationError struct {
 	Field   string
 	Message string
@@ -72,7 +72,7 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("invalid %s: %s", e.Field, e.Message)
 }
 
-// Filter holds structured, validated search parameters converted into safe LogsQL.
+// Filter 保存经过校验的结构化搜索参数，用于构造安全的 LogsQL 查询。
 type Filter struct {
 	Start      time.Time
 	End        time.Time
@@ -88,8 +88,8 @@ type Filter struct {
 	Offset     int
 }
 
-// ResolveTimeRange parses optional RFC3339 start/end timestamps, applying safe
-// defaults (last 24h) and enforcing start < end and max range <= 30d.
+// ResolveTimeRange 解析可选的 RFC3339 起止时间戳，应用安全默认值（最近 24 小时），
+// 并强制校验 start < end 且最大时间跨度不超过 30 天。
 func ResolveTimeRange(startRaw, endRaw string, now time.Time) (time.Time, time.Time, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -164,13 +164,13 @@ func parseTimestamp(raw string) (time.Time, error) {
 	return t.UTC(), nil
 }
 
-// NormalizeAndValidate trims, normalizes, clamps, and validates a Filter.
+// NormalizeAndValidate 对 Filter 进行去空白、标准化、范围截断与合法性校验。
 func NormalizeAndValidate(f Filter, now time.Time) (Filter, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
 
-	// Normalize time range
+	// 标准化时间范围
 	if f.Start.IsZero() && f.End.IsZero() {
 		f.End = now.UTC()
 		f.Start = f.End.Add(-DefaultTimeRange)
@@ -316,9 +316,9 @@ func validateKeyword(val string) error {
 	return nil
 }
 
-// QuoteString safely encodes an arbitrary string as a LogsQL double-quoted literal.
-// All LogsQL meta-characters (quotes, backslashes, pipes, colons, wildcards,
-// boolean operators, and whitespace/newlines) are neutralized inside the quoted literal.
+// QuoteString 将任意字符串安全编码为 LogsQL 双引号字面量。
+// 所有 LogsQL 元字符（引号、反斜杠、管道符、冒号、通配符、布尔运算符以及空白/换行符）
+// 都会在引号字面量内部被安全转义或隔离，避免注入风险。
 func QuoteString(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 2)
@@ -343,8 +343,8 @@ func QuoteString(s string) string {
 	return b.String()
 }
 
-// BuildFilterQuery builds the LogsQL filter expression (without sort/limit/stats pipes).
-// Suitable for /select/logsql/field_values and as the base for search/count queries.
+// BuildFilterQuery 构造不包含排序、分页或统计管道的 LogsQL 过滤表达式。
+// 适用于 /select/logsql/field_values，并作为检索与计数查询的基础表达式。
 func BuildFilterQuery(f Filter) (string, error) {
 	nf, err := NormalizeAndValidate(f, time.Now().UTC())
 	if err != nil {
@@ -353,7 +353,7 @@ func BuildFilterQuery(f Filter) (string, error) {
 	return buildFilterExpr(nf), nil
 }
 
-// BuildSearchQuery builds a full LogsQL search query sorted newest-first with pagination.
+// BuildSearchQuery 构造按时间倒序排列并带分页的完整 LogsQL 检索查询。
 func BuildSearchQuery(f Filter) (string, error) {
 	nf, err := NormalizeAndValidate(f, time.Now().UTC())
 	if err != nil {
@@ -362,8 +362,8 @@ func BuildSearchQuery(f Filter) (string, error) {
 	return buildSearchExpr(nf, nf.Limit), nil
 }
 
-// BuildSearchQueryWithLimit builds a search query using an explicit fetch limit
-// (e.g. limit+1 to detect has_more without an extra query when possible).
+// BuildSearchQueryWithLimit 使用显式拉取条数上限构造检索查询
+// （例如传入 limit+1，以便尽可能在不额外查询的情况下判断是否还有更多数据 has_more）。
 func BuildSearchQueryWithLimit(f Filter, fetchLimit int) (string, error) {
 	nf, err := NormalizeAndValidate(f, time.Now().UTC())
 	if err != nil {
@@ -378,7 +378,7 @@ func BuildSearchQueryWithLimit(f Filter, fetchLimit int) (string, error) {
 	return buildSearchExpr(nf, fetchLimit), nil
 }
 
-// BuildCountQuery builds a LogsQL stats query returning total matching log count.
+// BuildCountQuery 构造用于返回匹配日志总条数的 LogsQL 统计查询。
 func BuildCountQuery(f Filter) (string, error) {
 	nf, err := NormalizeAndValidate(f, time.Now().UTC())
 	if err != nil {
@@ -418,8 +418,8 @@ func buildFilterExpr(f Filter) string {
 		parts = append(parts, FieldRequestID+":="+QuoteString(f.RequestID))
 	}
 	if f.Keyword != "" {
-		// Quoted phrase filter on _msg safely supports Chinese & English text
-		// while preventing pipe or operator injection.
+		// 在 _msg 上使用带引号的短语过滤，安全支持中英文关键词检索，
+		// 同时防止管道符或运算符注入。
 		parts = append(parts, FieldMsg+":"+QuoteString(f.Keyword))
 	}
 

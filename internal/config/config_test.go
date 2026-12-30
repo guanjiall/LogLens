@@ -178,7 +178,7 @@ func TestEnsureSQLiteDir(t *testing.T) {
 		t.Fatalf("expected %q to be a directory", filepath.Dir(dbPath))
 	}
 
-	// In-memory DSN should be a no-op
+	// 内存模式 DSN 应为空操作
 	memCfg := Config{SQLitePath: ":memory:"}
 	if err := memCfg.EnsureSQLiteDir(); err != nil {
 		t.Fatalf("EnsureSQLiteDir(:memory:) unexpected error: %v", err)
