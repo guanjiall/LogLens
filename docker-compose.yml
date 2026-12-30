@@ -6,7 +6,7 @@ services:
       - "-storageDataPath=/victoria-logs-data"
       - "-retentionPeriod=${VICTORIALOGS_RETENTION_PERIOD:-14d}"
       - "-httpListenAddr=:9428"
-    # SECURITY: VictoriaLogs is strictly internal-only. Never add a `ports:` mapping here.
+    # 安全约束：VictoriaLogs 仅限内部网络访问，切勿在此处添加 `ports:` 端口映射。
     volumes:
       - victorialogs-data:/victoria-logs-data
     networks:
@@ -24,9 +24,12 @@ services:
     environment:
       LOGLENS_ADDR: "${LOGLENS_ADDR:-:8080}"
       LOGLENS_VICTORIALOGS_URL: "${LOGLENS_VICTORIALOGS_URL:-http://victorialogs:9428}"
+      LOGLENS_QUERY_TIMEOUT: "${LOGLENS_QUERY_TIMEOUT:-10s}"
+      LOGLENS_MAX_CONCURRENT_QUERIES: "${LOGLENS_MAX_CONCURRENT_QUERIES:-16}"
       LOGLENS_SQLITE_PATH: "${LOGLENS_SQLITE_PATH:-/data/loglens.db}"
       LOGLENS_LOG_LEVEL: "${LOGLENS_LOG_LEVEL:-info}"
       LOGLENS_ENV: "${LOGLENS_ENV:-development}"
+      LOGLENS_TRUST_PROXY_HEADERS: "${LOGLENS_TRUST_PROXY_HEADERS:-false}"
     volumes:
       - loglens-data:/data
     networks:

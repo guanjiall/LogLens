@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// StreamFields defines the ONLY allowed VictoriaLogs stream fields.
-// High-cardinality fields (trace_id, span_id, request_id, user, tenant, IP, full URL, order ID)
-// and application fields (app.controller, app.controller_class, app.handler_method, app.handler_signature)
-// MUST NEVER be included here.
+// StreamFields 定义唯一允许作为 VictoriaLogs 流字段（stream fields）的字段列表。
+// 高基数字段（trace_id、span_id、request_id、user、tenant、IP、完整 URL、订单 ID）
+// 以及应用层字段（app.controller、app.controller_class、app.handler_method、app.handler_signature）
+// 绝对禁止包含在此列表中。
 var StreamFields = []string{
 	"deployment.environment.name",
 	"service.name",
@@ -21,7 +21,7 @@ const (
 	MsgField  = "_msg"
 )
 
-// Options controls synthetic demo log generation.
+// Options 控制合成演示日志的生成参数。
 type Options struct {
 	Count      int
 	Hours      int
@@ -29,7 +29,7 @@ type Options struct {
 	Now        time.Time
 }
 
-// LogEntry represents a single synthetic JSON-line log record for VictoriaLogs ingestion.
+// LogEntry 表示单条待写入 VictoriaLogs 的合成 JSON-line 日志记录。
 type LogEntry map[string]any
 
 type endpointSpec struct {
@@ -128,10 +128,9 @@ var catalog = []endpointSpec{
 
 var environments = []string{"prod", "staging"}
 
-// Generate produces deterministic, 100% synthetic demo log entries covering
-// multiple services, environments, controllers/methods, bilingual Chinese & English
-// messages, exceptions with file/line/stacktrace, multi-service distributed traces,
-// and masked HTTP request/response snapshots spread across recent hours.
+// Generate 生成可复现的 100% 合成演示日志条目，覆盖多个服务、环境、控制器与方法、
+// 中英文双语消息、包含文件/行号/堆栈的异常信息、跨服务分布式链路追踪，
+// 以及分布在近期小时窗口内的脱敏 HTTP 请求/响应快照。
 func Generate(opts Options) []LogEntry {
 	if opts.Count <= 0 {
 		opts.Count = 300
@@ -147,8 +146,8 @@ func Generate(opts Options) []LogEntry {
 	rng := rand.New(rand.NewSource(opts.RandomSeed))
 	entries := make([]LogEntry, 0, opts.Count)
 
-	// Generate complete multi-service distributed traces for ~60% of the requested entries.
-	// Each trace produces 4 correlated entries across user-service -> order-service -> inventory-service -> payment-service.
+	// 为约 60% 的目标条数生成完整的跨服务分布式链路追踪日志。
+	// 每条链路按 user-service -> order-service -> inventory-service -> payment-service 生成 4 条关联日志。
 	traceBudget := (opts.Count * 60) / 100
 	if traceBudget < 4 && opts.Count >= 4 {
 		traceBudget = 4
@@ -162,8 +161,8 @@ func Generate(opts Options) []LogEntry {
 		entries = append(entries, traceEntries...)
 	}
 
-	// Fill remaining entries with standalone controller calls across all services,
-	// environments, and INFO/WARN/ERROR levels spread across the entire time window.
+	// 使用分布在整个时间窗口内的独立控制器调用日志补足剩余条数，
+	// 覆盖所有服务、环境以及 INFO/WARN/ERROR 日志级别。
 	remaining := opts.Count - len(entries)
 	for i := 0; i < remaining; i++ {
 		env := environments[i%len(environments)]
@@ -185,10 +184,10 @@ func buildDistributedTrace(rng *rand.Rand, env string, baseTime time.Time, seq i
 	userID := fmt.Sprintf("user-demo-%04d", 1000+(seq%200))
 	sku := fmt.Sprintf("SKU-DEMO-%04d", 1000+(seq%50))
 
-	// Rotate scenario outcomes: 0=success(INFO), 1=inventory timeout(ERROR), 2=payment callback signature error(ERROR), 3=slow warning(WARN)
+	// 轮换场景结果：0=成功(INFO)、1=库存扣减超时(ERROR)、2=支付回调验签异常(ERROR)、3=慢请求告警(WARN)
 	scenario := seq % 4
 
-	// Step 1: user-service profile/session check
+	// 步骤 1：user-service 用户资料/会话校验
 	userSpec := catalog[7] // UserProfileController#getProfile
 	userEntry := baseEntry(rng, env, userSpec, baseTime, "INFO", traceID, userSpanID, rootSpanID, 200, 12+rng.Intn(25))
 	userEntry[MsgField] = fmt.Sprintf("用户会话校验通过: User profile verified for %s", userID)
@@ -203,7 +202,7 @@ func buildDistributedTrace(rng *rand.Rand, env string, baseTime time.Time, seq i
 		"token":  fmt.Sprintf("demo-session-token-%06d", seq),
 	})
 
-	// Step 2: inventory-service deductStock
+	// 步骤 2：inventory-service 库存扣减（deductStock）
 	invSpec := catalog[4] // InventoryController#deductStock
 	invTime := baseTime.Add(35 * time.Millisecond)
 	invLevel := "INFO"
@@ -244,7 +243,7 @@ func buildDistributedTrace(rng *rand.Rand, env string, baseTime time.Time, seq i
 		)
 	}
 
-	// Step 3: payment-service charge or callback
+	// 步骤 3：payment-service 订单支付或回调处理
 	paySpec := catalog[3] // PaymentController#chargeOrder
 	if scenario == 2 {
 		paySpec = catalog[2] // PaymentCallbackController#handleWebhook
@@ -289,7 +288,7 @@ func buildDistributedTrace(rng *rand.Rand, env string, baseTime time.Time, seq i
 		)
 	}
 
-	// Step 4: order-service root span completion
+	// 步骤 4：order-service 根 Span 完成
 	orderSpec := catalog[0] // OrderController#createOrder
 	orderTime := baseTime.Add(180 * time.Millisecond)
 	orderLevel := "INFO"
@@ -342,7 +341,7 @@ func buildStandaloneEntry(rng *rand.Rand, env string, spec endpointSpec, ts time
 	traceID := randomHex(rng, 32)
 	spanID := randomHex(rng, 16)
 
-	// Weighted level distribution: ~65% INFO, ~20% WARN, ~15% ERROR
+	// 按权重分配日志级别：约 65% INFO、约 20% WARN、约 15% ERROR
 	roll := seq % 20
 	level := "INFO"
 	status := 200
@@ -524,7 +523,7 @@ func buildMaskedResponse(body map[string]any) map[string]any {
 
 func spreadTimestamp(now time.Time, hours, index, total int, rng *rand.Rand) time.Time {
 	window := time.Duration(hours) * time.Hour
-	// Evenly distribute across the full window with small random jitter so time histograms are populated.
+	// 在整个时间窗口内均匀分布并加入小幅随机抖动，确保时间直方图各分桶均有数据。
 	fraction := float64(index) / float64(maxInt(total, 1))
 	offset := time.Duration(fraction * float64(window))
 	jitterMax := window / time.Duration(maxInt(total, 1))

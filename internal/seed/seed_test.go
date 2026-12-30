@@ -105,7 +105,7 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 	maskedCardCount := 0
 
 	for i, e := range entries {
-		// Required stream fields present
+		// 校验必填流字段均存在
 		for _, sf := range StreamFields {
 			v, ok := e[sf].(string)
 			if !ok || strings.TrimSpace(v) == "" {
@@ -118,14 +118,14 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 		services[svc] = true
 		envs[env] = true
 
-		// Assert removed non-canonical field names are absent
+		// 断言已移除的非规范字段名不存在
 		for _, legacyField := range removedNonCanonicalFields {
 			if _, exists := e[legacyField]; exists {
 				t.Fatalf("entry[%d] contains removed non-canonical field %q", i, legacyField)
 			}
 		}
 
-		// Canonical controller, handler, HTTP, request, and severity fields
+		// 规范控制器、处理方法、HTTP、请求 ID 及日志级别字段
 		ctrl, _ := e["app.controller"].(string)
 		ctrlClass, _ := e["app.controller_class"].(string)
 		method, _ := e["app.handler_method"].(string)
@@ -152,7 +152,7 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 		controllerClasses[ctrlClass] = true
 		methods[method] = true
 
-		// Severity & timestamp
+		// 日志级别与时间戳
 		lvl, _ := e["severity_text"].(string)
 		if lvl == "" {
 			t.Fatalf("entry[%d] missing severity_text", i)
@@ -169,7 +169,7 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 		}
 		hourBuckets[ts.Hour()] = true
 
-		// Bilingual message checks
+		// 中英文双语消息校验
 		msg, _ := e[MsgField].(string)
 		if containsHan(msg) {
 			hasChinese = true
@@ -178,7 +178,7 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 			hasEnglish = true
 		}
 
-		// Distributed traces
+		// 分布式链路追踪字段
 		traceID, _ := e["trace_id"].(string)
 		spanID, _ := e["span_id"].(string)
 		if traceID == "" || spanID == "" {
@@ -189,7 +189,7 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 		}
 		traceServices[traceID][svc] = true
 
-		// Exceptions
+		// 异常字段校验
 		if exType, ok := e["exception.type"].(string); ok && exType != "" {
 			exceptionCount++
 			exMsg, _ := e["exception.message"].(string)
@@ -201,7 +201,7 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 			}
 		}
 
-		// HTTP request/response snapshots & sensitive masking
+		// HTTP 请求/响应快照与敏感信息脱敏校验
 		reqMap, ok := e["http.request"].(map[string]any)
 		if !ok {
 			t.Fatalf("entry[%d] missing http.request snapshot", i)
@@ -267,7 +267,7 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 			}
 		}
 
-		// Ensure no raw synthetic secret strings leaked anywhere in serialized JSON
+		// 确保序列化后的 JSON 中未泄露任何原始合成敏感字符串
 		rawJSON, err := json.Marshal(e)
 		if err != nil {
 			t.Fatalf("marshal entry[%d]: %v", i, err)
@@ -280,7 +280,7 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 		}
 	}
 
-	// Assert coverage across all required dimensions
+	// 断言所有必需维度的覆盖率
 	for _, svc := range []string{"order-service", "payment-service", "inventory-service", "user-service"} {
 		if !services[svc] {
 			t.Errorf("missing expected service %q", svc)

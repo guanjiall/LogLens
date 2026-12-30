@@ -1,22 +1,22 @@
-# Build outputs
+# 构建产物
 /bin/
 *.exe
 *.out
 coverage.out
 
-# Local environment & runtime data
+# 本地环境配置与运行时数据
 .env
 /data/
 *.db
 *.db-shm
 *.db-wal
 
-# Frontend dependencies and build artifacts (keep .gitkeep for go:embed)
+# 前端依赖与构建产物（保留 .gitkeep 以满足 go:embed 要求）
 /web/node_modules/
 /web/dist/*
 !/web/dist/.gitkeep
 
-# OS & editor files
+# 操作系统与编辑器临时文件
 .DS_Store
 Thumbs.db
 .idea/

@@ -12,14 +12,14 @@ import (
 	"time"
 )
 
-// Client ingests JSON-line logs into VictoriaLogs.
+// Client 用于将 JSON-line 格式日志写入 VictoriaLogs。
 type Client struct {
 	BaseURL    string
 	HTTPClient *http.Client
 	BatchSize  int
 }
 
-// NewClient creates a VictoriaLogs ingestion client.
+// NewClient 创建 VictoriaLogs 日志写入客户端。
 func NewClient(baseURL string) *Client {
 	return &Client{
 		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
@@ -30,7 +30,7 @@ func NewClient(baseURL string) *Client {
 	}
 }
 
-// IngestURL builds the VictoriaLogs /insert/jsonline endpoint URL with strict stream fields.
+// IngestURL 构造带严格流字段约束的 VictoriaLogs /insert/jsonline 写入地址。
 func (c *Client) IngestURL() (string, error) {
 	u, err := url.Parse(c.BaseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -45,7 +45,7 @@ func (c *Client) IngestURL() (string, error) {
 	return u.String(), nil
 }
 
-// WaitReady polls VictoriaLogs /health until it responds 200 OK or timeout expires.
+// WaitReady 轮询 VictoriaLogs 的 /health 接口，直到返回 200 OK 或等待超时。
 func (c *Client) WaitReady(ctx context.Context, timeout time.Duration) error {
 	healthURL := c.BaseURL + "/health"
 	deadline := time.Now().Add(timeout)
@@ -80,7 +80,7 @@ func (c *Client) WaitReady(ctx context.Context, timeout time.Duration) error {
 	}
 }
 
-// Ingest encodes entries as JSON lines and sends them in batches to VictoriaLogs.
+// Ingest 将日志条目编码为 JSON Lines 并分批发送到 VictoriaLogs。
 func (c *Client) Ingest(ctx context.Context, entries []LogEntry) (int, error) {
 	ingestURL, err := c.IngestURL()
 	if err != nil {

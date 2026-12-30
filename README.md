@@ -94,3 +94,4 @@ The seeder (`cmd/seed` / `internal/seed`) generates deterministic, 100% syntheti
 
 - **Public repository / Synthetic data only:** This repository contains zero production logs, real credentials, personal data, or internal hostnames. All demo data and `.env.example` values are synthetic placeholders.
 - **Network isolation:** Never add a `ports:` mapping to `victorialogs` in `docker-compose.yml`. All client access must go through the LogLens backend.
+- **Proxy auth headers (`LOGLENS_TRUST_PROXY_HEADERS`):** Defaults to `false`. When `false`, LogLens ignores client-supplied `X-LogLens-User` and `X-LogLens-Role` headers and always runs search/facets requests as `local-viewer` (`viewer`) so callers cannot spoof `admin` or forge audit actors. Only set `LOGLENS_TRUST_PROXY_HEADERS=true` when LogLens runs behind a trusted reverse proxy that strips untrusted client headers and injects authenticated identity/role headers.

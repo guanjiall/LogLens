@@ -1,4 +1,4 @@
-# Stage 1: Build React + TypeScript + Vite frontend
+# 阶段 1：构建 React + TypeScript + Vite 前端资源
 FROM node:22-alpine AS frontend-builder
 
 WORKDIR /src/web
@@ -7,11 +7,11 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# Stage 2: Build single Go binary (with embedded frontend) and synthetic seeder binary
+# 阶段 2：构建内嵌前端资源的单文件 Go 二进制以及合成日志灌入工具
 FROM golang:1.24-alpine AS backend-builder
 
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
     -ldflags="-s -w" \
     -o /out/loglens-seed ./cmd/seed
 
-# Stage 3: Minimal runtime image
+# 阶段 3：最小化运行时镜像
 FROM alpine:3.21
 
 RUN apk add --no-cache ca-certificates tzdata && \
