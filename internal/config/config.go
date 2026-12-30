@@ -18,6 +18,7 @@ const (
 	DefaultEnv                  = "development"
 	DefaultQueryTimeout         = 10 * time.Second
 	DefaultMaxConcurrentQueries = 16
+	DefaultTrustProxyHeaders    = false
 	MaxQueryTimeout             = 5 * time.Minute
 	MaxAllowedConcurrentQueries = 1024
 )
@@ -31,6 +32,9 @@ type Config struct {
 	Env                  string
 	QueryTimeout         time.Duration
 	MaxConcurrentQueries int
+	// TrustProxyHeaders 控制是否信任反向代理注入的 X-LogLens-User 与 X-LogLens-Role 请求头。
+	// 默认值为 false，以防止客户端直接伪造管理员角色或审计操作者身份。
+	TrustProxyHeaders bool
 }
 
 // Load 从环境变量加载配置，并为未设置的项应用安全默认值。
@@ -45,6 +49,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	trustProxyHeaders, err := envBoolOrDefault("LOGLENS_TRUST_PROXY_HEADERS", DefaultTrustProxyHeaders)
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
 		Addr:                 envOrDefault("LOGLENS_ADDR", DefaultAddr),
 		VictoriaLogsURL:      envOrDefault("LOGLENS_VICTORIALOGS_URL", DefaultVictoriaLogsURL),
@@ -53,6 +62,7 @@ func Load() (Config, error) {
 		Env:                  strings.ToLower(envOrDefault("LOGLENS_ENV", DefaultEnv)),
 		QueryTimeout:         queryTimeout,
 		MaxConcurrentQueries: maxConcurrent,
+		TrustProxyHeaders:    trustProxyHeaders,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -138,4 +148,17 @@ func envIntOrDefault(key string, fallback int) (int, error) {
 		return 0, fmt.Errorf("%s must be a valid integer, got %q: %w", key, val, err)
 	}
 	return n, nil
+}
+
+// envBoolOrDefault 严格按布尔值解析环境变量，非法值将返回校验错误。
+func envBoolOrDefault(key string, fallback bool) (bool, error) {
+	val, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(val) == "" {
+		return fallback, nil
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(val))
+	if err != nil {
+		return false, fmt.Errorf("%s must be a valid boolean (true/false), got %q: %w", key, val, err)
+	}
+	return b, nil
 }

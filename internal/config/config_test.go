@@ -16,6 +16,7 @@ func TestLoadDefaults(t *testing.T) {
 		"LOGLENS_ENV",
 		"LOGLENS_QUERY_TIMEOUT",
 		"LOGLENS_MAX_CONCURRENT_QUERIES",
+		"LOGLENS_TRUST_PROXY_HEADERS",
 	} {
 		t.Setenv(key, "")
 	}
@@ -45,6 +46,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.MaxConcurrentQueries != DefaultMaxConcurrentQueries {
 		t.Errorf("MaxConcurrentQueries = %d, want %d", cfg.MaxConcurrentQueries, DefaultMaxConcurrentQueries)
 	}
+	if cfg.TrustProxyHeaders != DefaultTrustProxyHeaders {
+		t.Errorf("TrustProxyHeaders = %v, want %v", cfg.TrustProxyHeaders, DefaultTrustProxyHeaders)
+	}
 }
 
 func TestLoadEnvOverrides(t *testing.T) {
@@ -55,6 +59,7 @@ func TestLoadEnvOverrides(t *testing.T) {
 	t.Setenv("LOGLENS_ENV", "production")
 	t.Setenv("LOGLENS_QUERY_TIMEOUT", "15s")
 	t.Setenv("LOGLENS_MAX_CONCURRENT_QUERIES", "32")
+	t.Setenv("LOGLENS_TRUST_PROXY_HEADERS", "true")
 
 	cfg, err := Load()
 	if err != nil {
@@ -80,6 +85,47 @@ func TestLoadEnvOverrides(t *testing.T) {
 	}
 	if cfg.MaxConcurrentQueries != 32 {
 		t.Errorf("MaxConcurrentQueries = %d, want 32", cfg.MaxConcurrentQueries)
+	}
+	if !cfg.TrustProxyHeaders {
+		t.Errorf("TrustProxyHeaders = %v, want true", cfg.TrustProxyHeaders)
+	}
+}
+
+func TestLoadTrustProxyHeadersParsing(t *testing.T) {
+	// 验证合法的布尔值均可正确解析
+	validCases := []struct {
+		raw  string
+		want bool
+	}{
+		{raw: "true", want: true},
+		{raw: "TRUE", want: true},
+		{raw: "1", want: true},
+		{raw: "false", want: false},
+		{raw: "FALSE", want: false},
+		{raw: "0", want: false},
+		{raw: "  true  ", want: true},
+	}
+	for _, tc := range validCases {
+		t.Run("valid_"+tc.raw, func(t *testing.T) {
+			t.Setenv("LOGLENS_TRUST_PROXY_HEADERS", tc.raw)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load() with LOGLENS_TRUST_PROXY_HEADERS=%q unexpected error: %v", tc.raw, err)
+			}
+			if cfg.TrustProxyHeaders != tc.want {
+				t.Errorf("TrustProxyHeaders = %v, want %v", cfg.TrustProxyHeaders, tc.want)
+			}
+		})
+	}
+
+	// 验证非布尔字符串将被严格拒绝
+	for _, invalid := range []string{"yes", "no", "on", "off", "2", "invalid"} {
+		t.Run("invalid_"+invalid, func(t *testing.T) {
+			t.Setenv("LOGLENS_TRUST_PROXY_HEADERS", invalid)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load() with LOGLENS_TRUST_PROXY_HEADERS=%q expected error, got nil", invalid)
+			}
+		})
 	}
 }
 

@@ -56,10 +56,11 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	}
 
 	api := &apiHandler{
-		vl:     vlClient,
-		store:  deps.Store,
-		logger: logger,
-		nowFn:  deps.Now,
+		vl:                vlClient,
+		store:             deps.Store,
+		logger:            logger,
+		nowFn:             deps.Now,
+		trustProxyHeaders: cfg.TrustProxyHeaders,
 	}
 
 	mux := http.NewServeMux()

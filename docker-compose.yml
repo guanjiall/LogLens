@@ -29,6 +29,7 @@ services:
       LOGLENS_SQLITE_PATH: "${LOGLENS_SQLITE_PATH:-/data/loglens.db}"
       LOGLENS_LOG_LEVEL: "${LOGLENS_LOG_LEVEL:-info}"
       LOGLENS_ENV: "${LOGLENS_ENV:-development}"
+      LOGLENS_TRUST_PROXY_HEADERS: "${LOGLENS_TRUST_PROXY_HEADERS:-false}"
     volumes:
       - loglens-data:/data
     networks:

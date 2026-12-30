@@ -20,6 +20,11 @@ import (
 
 func newTestHandler(t *testing.T, vlURL string, timeout time.Duration, maxConc int) (http.Handler, *store.Store) {
 	t.Helper()
+	return newTestHandlerWithTrustProxy(t, vlURL, timeout, maxConc, false)
+}
+
+func newTestHandlerWithTrustProxy(t *testing.T, vlURL string, timeout time.Duration, maxConc int, trustProxyHeaders bool) (http.Handler, *store.Store) {
+	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "loglens-test.db")
 	st, err := store.Open(dbPath)
 	if err != nil {
@@ -35,6 +40,7 @@ func newTestHandler(t *testing.T, vlURL string, timeout time.Duration, maxConc i
 		Env:                  "test",
 		QueryTimeout:         timeout,
 		MaxConcurrentQueries: maxConc,
+		TrustProxyHeaders:    trustProxyHeaders,
 	}
 
 	fixedNow := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
@@ -78,8 +84,6 @@ func TestSearchAPI_ChineseKeywordNormalizationAndAuditLog(t *testing.T) {
 	}`
 	req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-LogLens-User", "demo-sre")
-	req.Header.Set("X-LogLens-Role", "admin")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
@@ -148,7 +152,7 @@ func TestSearchAPI_ChineseKeywordNormalizationAndAuditLog(t *testing.T) {
 	if len(audits) != 1 {
 		t.Fatalf("expected 1 audit log, got %d", len(audits))
 	}
-	if audits[0].Actor != "demo-sre" || audits[0].ActorRole != "admin" || audits[0].StatusCode != 200 || audits[0].ResultCount != 1 {
+	if audits[0].Actor != store.DefaultLocalViewer || audits[0].ActorRole != store.RoleViewer || audits[0].StatusCode != 200 || audits[0].ResultCount != 1 {
 		t.Errorf("unexpected audit log: %+v", audits[0])
 	}
 	if !strings.Contains(audits[0].FilterSummary, "订单创建失败") {
@@ -313,13 +317,13 @@ func TestSearchAPI_ErrorStatusMappings(t *testing.T) {
 		}
 	})
 
-	t.Run("403 on unauthorized role", func(t *testing.T) {
+	t.Run("403 on unauthorized role when trust proxy headers enabled", func(t *testing.T) {
 		vlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
 		defer vlSrv.Close()
 
-		h, st := newTestHandler(t, vlSrv.URL, 2*time.Second, 8)
+		h, st := newTestHandlerWithTrustProxy(t, vlSrv.URL, 2*time.Second, 8, true)
 		req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`))
 		req.Header.Set("X-LogLens-Role", "guest")
 		rec := httptest.NewRecorder()
@@ -402,6 +406,126 @@ func TestSearchAPI_ErrorStatusMappings(t *testing.T) {
 
 		if rec2.Code != http.StatusTooManyRequests {
 			t.Fatalf("status = %d, want 429; body = %s", rec2.Code, rec2.Body.String())
+		}
+	})
+}
+
+func TestSearchAPI_TrustProxyHeadersHardening(t *testing.T) {
+	vlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if r.URL.Path == "/select/logsql/field_values" {
+			_, _ = w.Write([]byte(`{"values":[]}`))
+		}
+	}))
+	defer vlSrv.Close()
+
+	t.Run("default mode ignores spoofed admin and invalid role headers", func(t *testing.T) {
+		h, st := newTestHandler(t, vlSrv.URL, 2*time.Second, 8)
+
+		// 伪造 admin 角色与用户名请求头，默认模式下必须完全忽略
+		req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`))
+		req.Header.Set("X-LogLens-User", "spoofed-admin")
+		req.Header.Set("X-LogLens-Role", "admin")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/search status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+		}
+
+		// 发送非法角色请求头，默认模式下也必须完全忽略并返回 200
+		invalidRoleSearchReq := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`))
+		invalidRoleSearchReq.Header.Set("X-LogLens-User", "spoofed-user")
+		invalidRoleSearchReq.Header.Set("X-LogLens-Role", "super-root")
+		invalidRoleSearchRec := httptest.NewRecorder()
+		h.ServeHTTP(invalidRoleSearchRec, invalidRoleSearchReq)
+
+		if invalidRoleSearchRec.Code != http.StatusOK {
+			t.Fatalf("POST /api/search with invalid role in default mode: status = %d, want 200", invalidRoleSearchRec.Code)
+		}
+
+		invalidRoleFacetsReq := httptest.NewRequest(http.MethodPost, "/api/search/facets", strings.NewReader(`{}`))
+		invalidRoleFacetsReq.Header.Set("X-LogLens-User", "spoofed-user")
+		invalidRoleFacetsReq.Header.Set("X-LogLens-Role", "super-root")
+		invalidRoleFacetsRec := httptest.NewRecorder()
+		h.ServeHTTP(invalidRoleFacetsRec, invalidRoleFacetsReq)
+
+		if invalidRoleFacetsRec.Code != http.StatusOK {
+			t.Fatalf("POST /api/search/facets with invalid role in default mode: status = %d, want 200", invalidRoleFacetsRec.Code)
+		}
+
+		// 校验 SQLite 审计日志中记录的操作者均为 local-viewer / viewer，而非伪造的 admin
+		audits, err := st.ListAuditLogs(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("ListAuditLogs: %v", err)
+		}
+		if len(audits) != 2 {
+			t.Fatalf("expected 2 audit logs, got %d", len(audits))
+		}
+		for i, entry := range audits {
+			if entry.Actor != store.DefaultLocalViewer || entry.ActorRole != store.RoleViewer {
+				t.Errorf("audit[%d] = (actor=%q, role=%q), want (%q, %q)", i, entry.Actor, entry.ActorRole, store.DefaultLocalViewer, store.RoleViewer)
+			}
+			if entry.StatusCode != http.StatusOK {
+				t.Errorf("audit[%d] status_code = %d, want 200", i, entry.StatusCode)
+			}
+		}
+	})
+
+	t.Run("trusted proxy mode honors X-LogLens-User and X-LogLens-Role", func(t *testing.T) {
+		h, st := newTestHandlerWithTrustProxy(t, vlSrv.URL, 2*time.Second, 8, true)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`))
+		req.Header.Set("X-LogLens-User", "demo-sre")
+		req.Header.Set("X-LogLens-Role", "admin")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/search status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+		}
+
+		audits, err := st.ListAuditLogs(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("ListAuditLogs: %v", err)
+		}
+		if len(audits) != 1 {
+			t.Fatalf("expected 1 audit log, got %d", len(audits))
+		}
+		if audits[0].Actor != "demo-sre" || audits[0].ActorRole != store.RoleAdmin {
+			t.Errorf("audit[0] = (actor=%q, role=%q), want (%q, %q)", audits[0].Actor, audits[0].ActorRole, "demo-sre", store.RoleAdmin)
+		}
+	})
+
+	t.Run("trusted proxy mode returns 403 on invalid X-LogLens-Role", func(t *testing.T) {
+		h, st := newTestHandlerWithTrustProxy(t, vlSrv.URL, 2*time.Second, 8, true)
+
+		searchReq := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(`{}`))
+		searchReq.Header.Set("X-LogLens-User", "external-user")
+		searchReq.Header.Set("X-LogLens-Role", "guest")
+		searchRec := httptest.NewRecorder()
+		h.ServeHTTP(searchRec, searchReq)
+
+		if searchRec.Code != http.StatusForbidden {
+			t.Fatalf("POST /api/search status = %d, want 403; body = %s", searchRec.Code, searchRec.Body.String())
+		}
+
+		facetsReq := httptest.NewRequest(http.MethodPost, "/api/search/facets", strings.NewReader(`{}`))
+		facetsReq.Header.Set("X-LogLens-User", "external-user")
+		facetsReq.Header.Set("X-LogLens-Role", "guest")
+		facetsRec := httptest.NewRecorder()
+		h.ServeHTTP(facetsRec, facetsReq)
+
+		if facetsRec.Code != http.StatusForbidden {
+			t.Fatalf("POST /api/search/facets status = %d, want 403; body = %s", facetsRec.Code, facetsRec.Body.String())
+		}
+
+		audits, err := st.ListAuditLogs(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("ListAuditLogs: %v", err)
+		}
+		if len(audits) != 1 || audits[0].StatusCode != http.StatusForbidden || audits[0].Actor != "external-user" || audits[0].ActorRole != "guest" {
+			t.Errorf("unexpected forbidden audit log: %+v", audits)
 		}
 	})
 }
