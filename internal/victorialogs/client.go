@@ -37,6 +37,14 @@ type FacetValue struct {
 	Hits  int64  `json:"hits"`
 }
 
+// HitsSeries 表示 VictoriaLogs /select/logsql/hits 返回的单个分组序列。
+type HitsSeries struct {
+	Fields     map[string]string
+	Timestamps []string
+	Values     []int64
+	Total      int64
+}
+
 // Client 通过 HTTP 与仅限内网访问的 VictoriaLogs 实例通信。
 type Client struct {
 	baseURL      string
@@ -202,6 +210,102 @@ func (c *Client) FieldValues(ctx context.Context, filterQuery, fieldName string,
 		result = append(result, FacetValue{
 			Value: val,
 			Hits:  hits,
+		})
+	}
+	return result, nil
+}
+
+// StatsQuery 针对 /select/logsql/query 执行 LogsQL 聚合统计查询（不额外附加 form limit 参数，
+// 以免与 LogsQL stats 管道内部的 limit 冲突）。空响应会返回非 nil 的空切片。
+func (c *Client) StatsQuery(ctx context.Context, statsQuery string) ([]map[string]any, error) {
+	return c.Query(ctx, statsQuery, 0)
+}
+
+type hitsResponse struct {
+	Hits []struct {
+		Fields     map[string]string `json:"fields"`
+		Timestamps []string          `json:"timestamps"`
+		Values     []any             `json:"values"`
+		Total      any               `json:"total"`
+	} `json:"hits"`
+}
+
+// Hits 调用 VictoriaLogs /select/logsql/hits 接口按时间步长与可选分组字段统计日志命中分布。
+// 当无匹配日志时返回非 nil 的空切片且不报错。
+func (c *Client) Hits(ctx context.Context, filterQuery string, start, end time.Time, step string, fields []string) ([]HitsSeries, error) {
+	if strings.TrimSpace(filterQuery) == "" {
+		return nil, &Error{
+			Kind:    KindInvalidQuery,
+			Message: "filter query must not be empty",
+		}
+	}
+	if strings.TrimSpace(step) == "" {
+		return nil, &Error{
+			Kind:    KindInvalidQuery,
+			Message: "histogram step must not be empty",
+		}
+	}
+
+	form := url.Values{}
+	form.Set("query", filterQuery)
+	if !start.IsZero() {
+		form.Set("start", start.UTC().Format(time.RFC3339Nano))
+	}
+	if !end.IsZero() {
+		form.Set("end", end.UTC().Format(time.RFC3339Nano))
+	}
+	form.Set("step", strings.TrimSpace(step))
+	for _, field := range fields {
+		f := strings.TrimSpace(field)
+		if f != "" {
+			form.Add("field", f)
+		}
+	}
+
+	body, err := c.doFormPost(ctx, "/select/logsql/hits", form)
+	if err != nil {
+		return nil, err
+	}
+
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return []HitsSeries{}, nil
+	}
+
+	var parsed hitsResponse
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil {
+		return nil, &Error{
+			Kind:    KindUnavailable,
+			Message: "failed to decode VictoriaLogs hits response",
+			Cause:   err,
+		}
+	}
+
+	result := make([]HitsSeries, 0, len(parsed.Hits))
+	for _, item := range parsed.Hits {
+		vals := make([]int64, len(item.Values))
+		for i, rawVal := range item.Values {
+			n, _ := parseInt64(rawVal)
+			if n < 0 {
+				n = 0
+			}
+			vals[i] = n
+		}
+		total, _ := parseInt64(item.Total)
+		if total < 0 {
+			total = 0
+		}
+		fieldsCopy := make(map[string]string, len(item.Fields))
+		for k, v := range item.Fields {
+			fieldsCopy[k] = v
+		}
+		result = append(result, HitsSeries{
+			Fields:     fieldsCopy,
+			Timestamps: item.Timestamps,
+			Values:     vals,
+			Total:      total,
 		})
 	}
 	return result, nil

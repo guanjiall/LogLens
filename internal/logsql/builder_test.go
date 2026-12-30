@@ -260,3 +260,122 @@ func TestNormalizeAndValidate_LimitClampingAndLevelAll(t *testing.T) {
 		t.Errorf("default Limit = %d, want %d", nfDefault.Limit, DefaultLimit)
 	}
 }
+
+func TestResolveHistogramInterval(t *testing.T) {
+	base := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name        string
+		span        time.Duration
+		wantLabel   string
+		wantSeconds int64
+	}{
+		{name: "5m custom range", span: 5 * time.Minute, wantLabel: "1m", wantSeconds: 60},
+		{name: "exact 15m", span: 15 * time.Minute, wantLabel: "1m", wantSeconds: 60},
+		{name: "45m custom range", span: 45 * time.Minute, wantLabel: "5m", wantSeconds: 300},
+		{name: "exact 1h", span: time.Hour, wantLabel: "5m", wantSeconds: 300},
+		{name: "3h custom range", span: 3 * time.Hour, wantLabel: "15m", wantSeconds: 900},
+		{name: "exact 6h", span: 6 * time.Hour, wantLabel: "15m", wantSeconds: 900},
+		{name: "exact 12h", span: 12 * time.Hour, wantLabel: "30m", wantSeconds: 1800},
+		{name: "exact 24h default", span: 24 * time.Hour, wantLabel: "1h", wantSeconds: 3600},
+		{name: "2d custom range", span: 48 * time.Hour, wantLabel: "3h", wantSeconds: 10800},
+		{name: "exact 3d", span: 72 * time.Hour, wantLabel: "3h", wantSeconds: 10800},
+		{name: "5d custom range", span: 5 * 24 * time.Hour, wantLabel: "6h", wantSeconds: 21600},
+		{name: "exact 7d", span: 7 * 24 * time.Hour, wantLabel: "6h", wantSeconds: 21600},
+		{name: "14d custom range", span: 14 * 24 * time.Hour, wantLabel: "1d", wantSeconds: 86400},
+		{name: "max 30d", span: 30 * 24 * time.Hour, wantLabel: "1d", wantSeconds: 86400},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolveHistogramInterval(base.Add(-tc.span), base)
+			if got.Label != tc.wantLabel || got.Seconds != tc.wantSeconds {
+				t.Errorf("ResolveHistogramInterval(%v) = %+v, want label=%s seconds=%d",
+					tc.span, got, tc.wantLabel, tc.wantSeconds)
+			}
+			if got.Duration != time.Duration(tc.wantSeconds)*time.Second {
+				t.Errorf("Duration = %v, want %v", got.Duration, time.Duration(tc.wantSeconds)*time.Second)
+			}
+		})
+	}
+}
+
+func TestNormalizeRankingOptions(t *testing.T) {
+	t.Run("defaults and clamping", func(t *testing.T) {
+		limit, sortBy, err := NormalizeRankingOptions(0, "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if limit != DefaultRankingLimit || sortBy != RankingSortError {
+			t.Errorf("got (%d, %q), want (%d, %q)", limit, sortBy, DefaultRankingLimit, RankingSortError)
+		}
+
+		clamped, sortRate, err := NormalizeRankingOptions(500, " ERROR_RATE ")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if clamped != MaxRankingLimit || sortRate != RankingSortErrorRate {
+			t.Errorf("got (%d, %q), want (%d, %q)", clamped, sortRate, MaxRankingLimit, RankingSortErrorRate)
+		}
+	})
+
+	t.Run("rejects invalid limit and sort_by", func(t *testing.T) {
+		if _, _, err := NormalizeRankingOptions(-1, "error"); err == nil {
+			t.Errorf("expected error for negative limit")
+		}
+		if _, _, err := NormalizeRankingOptions(10, "latency"); err == nil {
+			t.Errorf("expected error for unsupported sort_by")
+		}
+	})
+}
+
+func TestBuildMethodRankingQuery_CanonicalAndInjectionPrevention(t *testing.T) {
+	start := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	q, err := BuildMethodRankingQuery(Filter{
+		Start:           start,
+		End:             end,
+		Env:             "prod",
+		Service:         "payment-service",
+		Controller:      "PaymentController",
+		ControllerClass: "com.demo.payment.controller.PaymentController",
+		Keyword:         `支付回调验签异常 | delete`,
+	}, RankingSortError)
+	if err != nil {
+		t.Fatalf("BuildMethodRankingQuery() unexpected error: %v", err)
+	}
+
+	wantClauses := []string{
+		`deployment.environment.name:="prod"`,
+		`service.name:="payment-service"`,
+		`app.controller:="PaymentController"`,
+		`app.controller_class:="com.demo.payment.controller.PaymentController"`,
+		`_msg:"支付回调验签异常 | delete"`,
+		`app.handler_method:*`,
+		`| stats by (service.name, app.controller, app.controller_class, app.handler_method, app.handler_signature) count() as total, count() if (severity_text:in("ERROR", "FATAL")) as error`,
+		`| sort by (error desc, total desc)`,
+	}
+	for _, want := range wantClauses {
+		if !strings.Contains(q, want) {
+			t.Errorf("ranking query %q missing %q", q, want)
+		}
+	}
+
+	// 指定具体 method 时不应重复附加 app.handler_method:*，且按 total 排序应切换 sort 子句
+	qByTotal, err := BuildMethodRankingQuery(Filter{
+		Start:  start,
+		End:    end,
+		Method: "handleCallback",
+	}, RankingSortTotal)
+	if err != nil {
+		t.Fatalf("BuildMethodRankingQuery(total) unexpected error: %v", err)
+	}
+	if strings.Contains(qByTotal, `app.handler_method:*`) {
+		t.Errorf("expected no redundant app.handler_method:* when method is specified: %q", qByTotal)
+	}
+	if !strings.Contains(qByTotal, `| sort by (total desc, error desc)`) {
+		t.Errorf("expected total desc sort clause, got %q", qByTotal)
+	}
+}
+

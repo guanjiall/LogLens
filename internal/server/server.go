@@ -74,8 +74,10 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 
 	mux.HandleFunc("POST /api/search", api.handleSearch)
 	mux.HandleFunc("POST /api/search/facets", api.handleSearchFacets)
+	mux.HandleFunc("POST /api/search/histogram", api.handleSearchHistogram)
+	mux.HandleFunc("POST /api/methods/ranking", api.handleMethodRanking)
 
-	// 为后续 PR 3-6 的接口预留 /api/* 命名空间，避免未知 API 路由回退到 index.html。
+	// 为后续 PR 4-6 的接口预留 /api/* 命名空间，避免未知 API 路由回退到 index.html。
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "api endpoint not found")
 	})

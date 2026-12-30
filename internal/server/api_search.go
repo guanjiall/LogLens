@@ -23,18 +23,20 @@ const (
 
 // SearchRequest 定义 POST /api/search 接口接收的 JSON 请求体。
 type SearchRequest struct {
-	Start      string `json:"start"`
-	End        string `json:"end"`
-	Env        string `json:"env"`
-	Service    string `json:"service"`
-	Controller string `json:"controller"`
-	Method     string `json:"method"`
-	Level      string `json:"level"`
-	Keyword    string `json:"keyword"`
-	TraceID    string `json:"trace_id"`
-	RequestID  string `json:"request_id"`
-	Limit      int    `json:"limit"`
-	Offset     int    `json:"offset"`
+	Start           string `json:"start"`
+	End             string `json:"end"`
+	Env             string `json:"env"`
+	Environment     string `json:"environment"`
+	Service         string `json:"service"`
+	Controller      string `json:"controller"`
+	ControllerClass string `json:"controller_class"`
+	Method          string `json:"method"`
+	Level           string `json:"level"`
+	Keyword         string `json:"keyword"`
+	TraceID         string `json:"trace_id"`
+	RequestID       string `json:"request_id"`
+	Limit           int    `json:"limit"`
+	Offset          int    `json:"offset"`
 }
 
 // TimeRangeMetadata 返回应用于本次查询的规范 UTC 时间范围。
@@ -115,19 +117,27 @@ func (a *apiHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	envVal, err := resolveEnvFilter(req.Env, req.Environment)
+	if err != nil {
+		a.recordSearchAudit(r.Context(), actor, role, "", http.StatusBadRequest, 0, time.Since(startedAt), "invalid_request")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+
 	filter, err := logsql.NormalizeAndValidate(logsql.Filter{
-		Start:      start,
-		End:        end,
-		Env:        req.Env,
-		Service:    req.Service,
-		Controller: req.Controller,
-		Method:     req.Method,
-		Level:      req.Level,
-		Keyword:    req.Keyword,
-		TraceID:    req.TraceID,
-		RequestID:  req.RequestID,
-		Limit:      req.Limit,
-		Offset:     req.Offset,
+		Start:           start,
+		End:             end,
+		Env:             envVal,
+		Service:         req.Service,
+		Controller:      req.Controller,
+		ControllerClass: req.ControllerClass,
+		Method:          req.Method,
+		Level:           req.Level,
+		Keyword:         req.Keyword,
+		TraceID:         req.TraceID,
+		RequestID:       req.RequestID,
+		Limit:           req.Limit,
+		Offset:          req.Offset,
 	}, a.now())
 	if err != nil {
 		a.recordSearchAudit(r.Context(), actor, role, "", http.StatusBadRequest, 0, time.Since(startedAt), "invalid_request")
@@ -376,7 +386,7 @@ func mapVictoriaLogsError(err error) (int, string, string) {
 }
 
 func summarizeFilter(f logsql.Filter) string {
-	parts := make([]string, 0, 8)
+	parts := make([]string, 0, 9)
 	if f.Env != "" {
 		parts = append(parts, "env="+f.Env)
 	}
@@ -385,6 +395,9 @@ func summarizeFilter(f logsql.Filter) string {
 	}
 	if f.Controller != "" {
 		parts = append(parts, "controller="+f.Controller)
+	}
+	if f.ControllerClass != "" {
+		parts = append(parts, "controller_class="+f.ControllerClass)
 	}
 	if f.Method != "" {
 		parts = append(parts, "method="+f.Method)

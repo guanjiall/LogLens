@@ -45,9 +45,24 @@ const (
 	MaxLimit     = 500
 	MaxOffset    = 10000
 
+	DefaultRankingLimit = 20
+	MaxRankingLimit     = 100
+	maxRankingStatsRows = 1000
+
+	RankingSortError     = "error"
+	RankingSortErrorRate = "error_rate"
+	RankingSortTotal     = "total"
+
 	maxFieldRunes   = 256
 	maxKeywordRunes = 512
 )
+
+// BucketInterval 表示根据查询时间跨度自适应计算出的直方图时间桶粒度。
+type BucketInterval struct {
+	Label    string
+	Duration time.Duration
+	Seconds  int64
+}
 
 var allowedLevels = map[string]bool{
 	"":      true,
@@ -74,18 +89,19 @@ func (e *ValidationError) Error() string {
 
 // Filter 保存经过校验的结构化搜索参数，用于构造安全的 LogsQL 查询。
 type Filter struct {
-	Start      time.Time
-	End        time.Time
-	Env        string
-	Service    string
-	Controller string
-	Method     string
-	Level      string
-	Keyword    string
-	TraceID    string
-	RequestID  string
-	Limit      int
-	Offset     int
+	Start           time.Time
+	End             time.Time
+	Env             string
+	Service         string
+	Controller      string
+	ControllerClass string
+	Method          string
+	Level           string
+	Keyword         string
+	TraceID         string
+	RequestID       string
+	Limit           int
+	Offset          int
 }
 
 // ResolveTimeRange 解析可选的 RFC3339 起止时间戳，应用安全默认值（最近 24 小时），
@@ -201,6 +217,7 @@ func NormalizeAndValidate(f Filter, now time.Time) (Filter, error) {
 	f.Env = strings.TrimSpace(f.Env)
 	f.Service = strings.TrimSpace(f.Service)
 	f.Controller = strings.TrimSpace(f.Controller)
+	f.ControllerClass = strings.TrimSpace(f.ControllerClass)
 	f.Method = strings.TrimSpace(f.Method)
 	f.TraceID = strings.TrimSpace(f.TraceID)
 	f.RequestID = strings.TrimSpace(f.RequestID)
@@ -214,6 +231,9 @@ func NormalizeAndValidate(f Filter, now time.Time) (Filter, error) {
 		return Filter{}, err
 	}
 	if err := validateExactField("controller", f.Controller); err != nil {
+		return Filter{}, err
+	}
+	if err := validateExactField("controller_class", f.ControllerClass); err != nil {
 		return Filter{}, err
 	}
 	if err := validateExactField("method", f.Method); err != nil {
@@ -387,8 +407,98 @@ func BuildCountQuery(f Filter) (string, error) {
 	return buildFilterExpr(nf) + " | stats count() as total", nil
 }
 
+// ResolveHistogramInterval 根据查询时间范围跨度自适应选择直方图时间桶粒度：
+// <= 15m -> 1m, <= 1h -> 5m, <= 6h -> 15m, <= 12h -> 30m,
+// <= 24h -> 1h, <= 3d -> 3h, <= 7d -> 6h, > 7d (最多 30d) -> 1d。
+func ResolveHistogramInterval(start, end time.Time) BucketInterval {
+	span := end.Sub(start)
+	switch {
+	case span <= 15*time.Minute:
+		return BucketInterval{Label: "1m", Duration: time.Minute, Seconds: 60}
+	case span <= time.Hour:
+		return BucketInterval{Label: "5m", Duration: 5 * time.Minute, Seconds: 300}
+	case span <= 6*time.Hour:
+		return BucketInterval{Label: "15m", Duration: 15 * time.Minute, Seconds: 900}
+	case span <= 12*time.Hour:
+		return BucketInterval{Label: "30m", Duration: 30 * time.Minute, Seconds: 1800}
+	case span <= 24*time.Hour:
+		return BucketInterval{Label: "1h", Duration: time.Hour, Seconds: 3600}
+	case span <= 3*24*time.Hour:
+		return BucketInterval{Label: "3h", Duration: 3 * time.Hour, Seconds: 10800}
+	case span <= 7*24*time.Hour:
+		return BucketInterval{Label: "6h", Duration: 6 * time.Hour, Seconds: 21600}
+	default:
+		return BucketInterval{Label: "1d", Duration: 24 * time.Hour, Seconds: 86400}
+	}
+}
+
+// NormalizeRankingOptions 校验并标准化方法错误排行的 limit 与 sort_by 参数。
+func NormalizeRankingOptions(limit int, sortBy string) (int, string, error) {
+	if limit < 0 {
+		return 0, "", &ValidationError{
+			Field:   "limit",
+			Message: "must be >= 0",
+		}
+	}
+	if limit == 0 {
+		limit = DefaultRankingLimit
+	} else if limit > MaxRankingLimit {
+		limit = MaxRankingLimit
+	}
+
+	normalizedSort := strings.ToLower(strings.TrimSpace(sortBy))
+	if normalizedSort == "" {
+		normalizedSort = RankingSortError
+	}
+	switch normalizedSort {
+	case RankingSortError, RankingSortErrorRate, RankingSortTotal:
+		return limit, normalizedSort, nil
+	default:
+		return 0, "", &ValidationError{
+			Field:   "sort_by",
+			Message: fmt.Sprintf("unsupported sort_by %q (allowed: error, error_rate, total)", normalizedSort),
+		}
+	}
+}
+
+// BuildMethodRankingQuery 构造按规范控制器与方法维度聚合 total 与 error 数的安全 LogsQL 统计查询。
+func BuildMethodRankingQuery(f Filter, sortBy string) (string, error) {
+	nf, err := NormalizeAndValidate(f, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	_, normalizedSort, err := NormalizeRankingOptions(DefaultRankingLimit, sortBy)
+	if err != nil {
+		return "", err
+	}
+
+	filterExpr := buildFilterExpr(nf)
+	if nf.Method == "" {
+		// 仅聚合包含规范处理器方法字段的日志，过滤掉无方法归属的杂项日志。
+		filterExpr += " " + FieldMethod + ":*"
+	}
+
+	sortClause := "error desc, total desc"
+	if normalizedSort == RankingSortTotal {
+		sortClause = "total desc, error desc"
+	}
+
+	return fmt.Sprintf(
+		`%s | stats by (%s, %s, %s, %s, %s) count() as total, count() if (%s:in("ERROR", "FATAL")) as error | sort by (%s) | limit %d`,
+		filterExpr,
+		FieldService,
+		FieldController,
+		FieldControllerClass,
+		FieldMethod,
+		FieldSignature,
+		FieldSeverity,
+		sortClause,
+		maxRankingStatsRows,
+	), nil
+}
+
 func buildFilterExpr(f Filter) string {
-	parts := make([]string, 0, 9)
+	parts := make([]string, 0, 10)
 
 	parts = append(parts, fmt.Sprintf("%s:[%s, %s]",
 		FieldTime,
@@ -404,6 +514,9 @@ func buildFilterExpr(f Filter) string {
 	}
 	if f.Controller != "" {
 		parts = append(parts, FieldController+":="+QuoteString(f.Controller))
+	}
+	if f.ControllerClass != "" {
+		parts = append(parts, FieldControllerClass+":="+QuoteString(f.ControllerClass))
 	}
 	if f.Method != "" {
 		parts = append(parts, FieldMethod+":="+QuoteString(f.Method))

@@ -92,6 +92,96 @@ func TestClientCountAndFieldValues(t *testing.T) {
 	}
 }
 
+func TestClientHitsAndStatsQuery(t *testing.T) {
+	t.Run("parses multi-series hits response", func(t *testing.T) {
+		var gotStep, gotField, gotQuery string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/select/logsql/hits" {
+				t.Errorf("path = %q, want /select/logsql/hits", r.URL.Path)
+			}
+			_ = r.ParseForm()
+			gotStep = r.FormValue("step")
+			gotField = r.FormValue("field")
+			gotQuery = r.FormValue("query")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{
+				"hits": [
+					{
+						"fields": {"severity_text": "ERROR"},
+						"timestamps": ["2026-06-15T10:00:00Z", "2026-06-15T11:00:00Z"],
+						"values": [3, "5"],
+						"total": 8
+					},
+					{
+						"fields": {"severity_text": "INFO"},
+						"timestamps": ["2026-06-15T10:00:00Z", "2026-06-15T11:00:00Z"],
+						"values": [10, 20],
+						"total": 30
+					}
+				]
+			}`))
+		}))
+		defer srv.Close()
+
+		client := NewClient(Options{BaseURL: srv.URL})
+		start := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
+		end := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+		series, err := client.Hits(context.Background(), `_time:[2026-06-15T10:00:00Z, 2026-06-15T12:00:00Z]`, start, end, "1h", []string{"severity_text"})
+		if err != nil {
+			t.Fatalf("Hits() unexpected error: %v", err)
+		}
+		if gotStep != "1h" || gotField != "severity_text" || gotQuery == "" {
+			t.Errorf("unexpected form params: step=%q field=%q query=%q", gotStep, gotField, gotQuery)
+		}
+		if len(series) != 2 {
+			t.Fatalf("len(series) = %d, want 2", len(series))
+		}
+		if series[0].Fields["severity_text"] != "ERROR" || len(series[0].Values) != 2 || series[0].Values[1] != 5 || series[0].Total != 8 {
+			t.Errorf("unexpected series[0]: %+v", series[0])
+		}
+	})
+
+	t.Run("empty hits returns non-nil empty slice", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"hits":[]}`))
+		}))
+		defer srv.Close()
+
+		client := NewClient(Options{BaseURL: srv.URL})
+		series, err := client.Hits(context.Background(), `_time:1h`, time.Time{}, time.Time{}, "5m", []string{"severity_text"})
+		if err != nil {
+			t.Fatalf("Hits() unexpected error: %v", err)
+		}
+		if series == nil || len(series) != 0 {
+			t.Fatalf("expected non-nil empty slice, got %#v", series)
+		}
+	})
+
+	t.Run("StatsQuery omits form limit parameter", func(t *testing.T) {
+		var hasLimit bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = r.ParseForm()
+			_, hasLimit = r.Form["limit"]
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"service.name":"order-service","total":"10","error":"2"}` + "\n"))
+		}))
+		defer srv.Close()
+
+		client := NewClient(Options{BaseURL: srv.URL})
+		rows, err := client.StatsQuery(context.Background(), `_time:1h | stats by (service.name) count() as total`)
+		if err != nil {
+			t.Fatalf("StatsQuery() unexpected error: %v", err)
+		}
+		if hasLimit {
+			t.Errorf("StatsQuery should not send form limit parameter")
+		}
+		if len(rows) != 1 || rows[0]["service.name"] != "order-service" {
+			t.Errorf("unexpected StatsQuery rows: %+v", rows)
+		}
+	})
+}
+
 func TestClientErrorMapping(t *testing.T) {
 	t.Run("timeout maps to 504", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
