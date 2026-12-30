@@ -8,7 +8,8 @@ import (
 
 // StreamFields defines the ONLY allowed VictoriaLogs stream fields.
 // High-cardinality fields (trace_id, span_id, request_id, user, tenant, IP, full URL, order ID)
-// and application fields (app.controller, app.method) MUST NEVER be included here.
+// and application fields (app.controller, app.controller_class, app.handler_method, app.handler_signature)
+// MUST NEVER be included here.
 var StreamFields = []string{
 	"deployment.environment.name",
 	"service.name",
@@ -32,87 +33,96 @@ type Options struct {
 type LogEntry map[string]any
 
 type endpointSpec struct {
-	Service    string
-	Instances  []string
-	Controller string
-	Method     string
-	Signature  string
-	HTTPMethod string
-	Route      string
+	Service         string
+	Instances       []string
+	Controller      string
+	ControllerClass string
+	Method          string
+	Signature       string
+	HTTPMethod      string
+	Route           string
 }
 
 var catalog = []endpointSpec{
 	{
-		Service:    "order-service",
-		Instances:  []string{"order-service-pod-a1", "order-service-pod-b2"},
-		Controller: "com.demo.order.controller.OrderController",
-		Method:     "createOrder",
-		Signature:  "OrderController#createOrder(CreateOrderRequest)",
-		HTTPMethod: "POST",
-		Route:      "/api/v1/orders",
+		Service:         "order-service",
+		Instances:       []string{"order-service-pod-a1", "order-service-pod-b2"},
+		Controller:      "OrderController",
+		ControllerClass: "com.demo.order.controller.OrderController",
+		Method:          "createOrder",
+		Signature:       "OrderController#createOrder(CreateOrderRequest)",
+		HTTPMethod:      "POST",
+		Route:           "/api/v1/orders",
 	},
 	{
-		Service:    "order-service",
-		Instances:  []string{"order-service-pod-a1", "order-service-pod-b2"},
-		Controller: "com.demo.order.controller.OrderController",
-		Method:     "cancelOrder",
-		Signature:  "OrderController#cancelOrder(String)",
-		HTTPMethod: "POST",
-		Route:      "/api/v1/orders/{orderId}/cancel",
+		Service:         "order-service",
+		Instances:       []string{"order-service-pod-a1", "order-service-pod-b2"},
+		Controller:      "OrderController",
+		ControllerClass: "com.demo.order.controller.OrderController",
+		Method:          "cancelOrder",
+		Signature:       "OrderController#cancelOrder(String)",
+		HTTPMethod:      "POST",
+		Route:           "/api/v1/orders/{orderId}/cancel",
 	},
 	{
-		Service:    "payment-service",
-		Instances:  []string{"payment-service-pod-a1", "payment-service-pod-b2"},
-		Controller: "com.demo.payment.controller.PaymentCallbackController",
-		Method:     "handleWebhook",
-		Signature:  "PaymentCallbackController#handleWebhook(CallbackPayload)",
-		HTTPMethod: "POST",
-		Route:      "/api/v1/payments/callback",
+		Service:         "payment-service",
+		Instances:       []string{"payment-service-pod-a1", "payment-service-pod-b2"},
+		Controller:      "PaymentCallbackController",
+		ControllerClass: "com.demo.payment.controller.PaymentCallbackController",
+		Method:          "handleWebhook",
+		Signature:       "PaymentCallbackController#handleWebhook(CallbackPayload)",
+		HTTPMethod:      "POST",
+		Route:           "/api/v1/payments/callback",
 	},
 	{
-		Service:    "payment-service",
-		Instances:  []string{"payment-service-pod-a1", "payment-service-pod-b2"},
-		Controller: "com.demo.payment.controller.PaymentController",
-		Method:     "chargeOrder",
-		Signature:  "PaymentController#chargeOrder(ChargeRequest)",
-		HTTPMethod: "POST",
-		Route:      "/api/v1/payments/charge",
+		Service:         "payment-service",
+		Instances:       []string{"payment-service-pod-a1", "payment-service-pod-b2"},
+		Controller:      "PaymentController",
+		ControllerClass: "com.demo.payment.controller.PaymentController",
+		Method:          "chargeOrder",
+		Signature:       "PaymentController#chargeOrder(ChargeRequest)",
+		HTTPMethod:      "POST",
+		Route:           "/api/v1/payments/charge",
 	},
 	{
-		Service:    "inventory-service",
-		Instances:  []string{"inventory-service-pod-a1", "inventory-service-pod-b2"},
-		Controller: "com.demo.inventory.controller.InventoryController",
-		Method:     "deductStock",
-		Signature:  "InventoryController#deductStock(DeductStockRequest)",
-		HTTPMethod: "POST",
-		Route:      "/api/v1/inventory/deduct",
+		Service:         "inventory-service",
+		Instances:       []string{"inventory-service-pod-a1", "inventory-service-pod-b2"},
+		Controller:      "InventoryController",
+		ControllerClass: "com.demo.inventory.controller.InventoryController",
+		Method:          "deductStock",
+		Signature:       "InventoryController#deductStock(DeductStockRequest)",
+		HTTPMethod:      "POST",
+		Route:           "/api/v1/inventory/deduct",
 	},
 	{
-		Service:    "inventory-service",
-		Instances:  []string{"inventory-service-pod-a1", "inventory-service-pod-b2"},
-		Controller: "com.demo.inventory.controller.InventoryController",
-		Method:     "checkAvailability",
-		Signature:  "InventoryController#checkAvailability(String)",
-		HTTPMethod: "GET",
-		Route:      "/api/v1/inventory/{sku}/availability",
+		Service:         "inventory-service",
+		Instances:       []string{"inventory-service-pod-a1", "inventory-service-pod-b2"},
+		Controller:      "InventoryController",
+		ControllerClass: "com.demo.inventory.controller.InventoryController",
+		Method:          "checkAvailability",
+		Signature:       "InventoryController#checkAvailability(String)",
+		HTTPMethod:      "GET",
+		Route:           "/api/v1/inventory/{sku}/availability",
 	},
 	{
-		Service:    "user-service",
-		Instances:  []string{"user-service-pod-a1", "user-service-pod-b2"},
-		Controller: "com.demo.user.controller.UserAuthController",
-		Method:     "login",
-		Signature:  "UserAuthController#login(LoginRequest)",
-		HTTPMethod: "POST",
-		Route:      "/api/v1/users/login",
+		Service:         "user-service",
+		Instances:       []string{"user-service-pod-a1", "user-service-pod-b2"},
+		Controller:      "UserAuthController",
+		ControllerClass: "com.demo.user.controller.UserAuthController",
+		Method:          "login",
+		Signature:       "UserAuthController#login(LoginRequest)",
+		HTTPMethod:      "POST",
+		Route:           "/api/v1/users/login",
 	},
 	{
-		Service:    "user-service",
-		Instances:  []string{"user-service-pod-a1", "user-service-pod-b2"},
-		Controller: "com.demo.user.controller.UserProfileController",
-		Method:     "getProfile",
-		Signature:  "UserProfileController#getProfile(String)",
-		HTTPMethod: "GET",
-		Route:      "/api/v1/users/{userId}/profile",
+		Service:         "user-service",
+		Instances:       []string{"user-service-pod-a1", "user-service-pod-b2"},
+		Controller:      "UserProfileController",
+		ControllerClass: "com.demo.user.controller.UserProfileController",
+		Method:          "getProfile",
+		Signature:       "UserProfileController#getProfile(String)",
+		HTTPMethod:      "GET",
+		Route:           "/api/v1/users/{userId}/profile",
 	},
 }
 
@@ -182,11 +192,11 @@ func buildDistributedTrace(rng *rand.Rand, env string, baseTime time.Time, seq i
 	userSpec := catalog[7] // UserProfileController#getProfile
 	userEntry := baseEntry(rng, env, userSpec, baseTime, "INFO", traceID, userSpanID, rootSpanID, 200, 12+rng.Intn(25))
 	userEntry[MsgField] = fmt.Sprintf("用户会话校验通过: User profile verified for %s", userID)
-	userEntry["http.request"] = buildMaskedRequest(userSpec.HTTPMethod, fmt.Sprintf("/api/v1/users/%s/profile", userID), map[string]any{
+	userEntry["http.request"] = buildMaskedRequest(fmt.Sprintf("/api/v1/users/%s/profile", userID), map[string]any{
 		"userId": userID,
 		"phone":  fmt.Sprintf("1380013%04d", 1000+(seq%9000)),
 	}, seq)
-	userEntry["http.response"] = buildMaskedResponse(200, map[string]any{
+	userEntry["http.response"] = buildMaskedResponse(map[string]any{
 		"code":   "OK",
 		"userId": userID,
 		"phone":  fmt.Sprintf("1380013%04d", 1000+(seq%9000)),
@@ -213,12 +223,12 @@ func buildDistributedTrace(rng *rand.Rand, env string, baseTime time.Time, seq i
 	}
 	invEntry := baseEntry(rng, env, invSpec, invTime, invLevel, traceID, invSpanID, rootSpanID, invStatus, invDuration)
 	invEntry[MsgField] = invMsg
-	invEntry["http.request"] = buildMaskedRequest(invSpec.HTTPMethod, invSpec.Route, map[string]any{
+	invEntry["http.request"] = buildMaskedRequest(invSpec.Route, map[string]any{
 		"orderId": orderID,
 		"sku":     sku,
 		"qty":     1,
 	}, seq)
-	invEntry["http.response"] = buildMaskedResponse(invStatus, map[string]any{
+	invEntry["http.response"] = buildMaskedResponse(map[string]any{
 		"code":    statusCodeText(invStatus),
 		"sku":     sku,
 		"orderId": orderID,
@@ -257,13 +267,13 @@ func buildDistributedTrace(rng *rand.Rand, env string, baseTime time.Time, seq i
 	}
 	payEntry := baseEntry(rng, env, paySpec, payTime, payLevel, traceID, paySpanID, rootSpanID, payStatus, payDuration)
 	payEntry[MsgField] = payMsg
-	payEntry["http.request"] = buildMaskedRequest(paySpec.HTTPMethod, paySpec.Route, map[string]any{
+	payEntry["http.request"] = buildMaskedRequest(paySpec.Route, map[string]any{
 		"orderId": orderID,
 		"amount":  19900,
 		"cardNo":  fmt.Sprintf("622202100112%04d", 1000+(seq%9000)),
 		"token":   fmt.Sprintf("demo-pay-token-%06d", seq),
 	}, seq)
-	payEntry["http.response"] = buildMaskedResponse(payStatus, map[string]any{
+	payEntry["http.response"] = buildMaskedResponse(map[string]any{
 		"code":    statusCodeText(payStatus),
 		"orderId": orderID,
 		"cardNo":  fmt.Sprintf("622202100112%04d", 1000+(seq%9000)),
@@ -304,13 +314,13 @@ func buildDistributedTrace(rng *rand.Rand, env string, baseTime time.Time, seq i
 	}
 	orderEntry := baseEntry(rng, env, orderSpec, orderTime, orderLevel, traceID, rootSpanID, "", orderStatus, orderDuration)
 	orderEntry[MsgField] = orderMsg
-	orderEntry["http.request"] = buildMaskedRequest(orderSpec.HTTPMethod, orderSpec.Route, map[string]any{
+	orderEntry["http.request"] = buildMaskedRequest(orderSpec.Route, map[string]any{
 		"orderId": orderID,
 		"userId":  userID,
 		"sku":     sku,
 		"phone":   fmt.Sprintf("1390013%04d", 1000+(seq%9000)),
 	}, seq)
-	orderEntry["http.response"] = buildMaskedResponse(orderStatus, map[string]any{
+	orderEntry["http.response"] = buildMaskedResponse(map[string]any{
 		"code":    statusCodeText(orderStatus),
 		"orderId": orderID,
 	})
@@ -353,7 +363,7 @@ func buildStandaloneEntry(rng *rand.Rand, env string, spec endpointSpec, ts time
 	case "login":
 		if level == "ERROR" {
 			entry[MsgField] = "用户登录鉴权失败: User authentication failed due to invalid credentials"
-			entry["http.status_code"] = 401
+			entry["http.response.status_code"] = 401
 			attachException(
 				entry,
 				"com.demo.user.exception.AuthenticationFailedException",
@@ -365,13 +375,13 @@ func buildStandaloneEntry(rng *rand.Rand, env string, spec endpointSpec, ts time
 		} else {
 			entry[MsgField] = "用户登录成功: Synthetic demo user session issued"
 		}
-		entry["http.request"] = buildMaskedRequest(spec.HTTPMethod, spec.Route, map[string]any{
+		entry["http.request"] = buildMaskedRequest(spec.Route, map[string]any{
 			"username": fmt.Sprintf("demo-user-%03d", seq%100),
 			"password": fmt.Sprintf("DemoPass#%04d", seq),
 			"phone":    fmt.Sprintf("1370013%04d", 1000+(seq%9000)),
 		}, seq)
-		entry["http.response"] = buildMaskedResponse(entry["http.status_code"].(int), map[string]any{
-			"code":  statusCodeText(entry["http.status_code"].(int)),
+		entry["http.response"] = buildMaskedResponse(map[string]any{
+			"code":  statusCodeText(entry["http.response.status_code"].(int)),
 			"token": fmt.Sprintf("demo-jwt-token-%06d", seq),
 		})
 	case "cancelOrder":
@@ -388,10 +398,10 @@ func buildStandaloneEntry(rng *rand.Rand, env string, spec endpointSpec, ts time
 		} else {
 			entry[MsgField] = "订单取消完成: Order cancelled and stock release scheduled"
 		}
-		entry["http.request"] = buildMaskedRequest(spec.HTTPMethod, fmt.Sprintf("/api/v1/orders/ORD-DEMO-%06d/cancel", seq), map[string]any{
+		entry["http.request"] = buildMaskedRequest(fmt.Sprintf("/api/v1/orders/ORD-DEMO-%06d/cancel", seq), map[string]any{
 			"reason": "synthetic_demo_cancel",
 		}, seq)
-		entry["http.response"] = buildMaskedResponse(status, map[string]any{
+		entry["http.response"] = buildMaskedResponse(map[string]any{
 			"code": statusCodeText(status),
 		})
 	case "checkAvailability":
@@ -410,8 +420,8 @@ func buildStandaloneEntry(rng *rand.Rand, env string, spec endpointSpec, ts time
 		} else {
 			entry[MsgField] = "库存查询成功: Inventory availability fetched from cache"
 		}
-		entry["http.request"] = buildMaskedRequest(spec.HTTPMethod, fmt.Sprintf("/api/v1/inventory/SKU-DEMO-%04d/availability", 1000+(seq%50)), map[string]any{}, seq)
-		entry["http.response"] = buildMaskedResponse(status, map[string]any{
+		entry["http.request"] = buildMaskedRequest(fmt.Sprintf("/api/v1/inventory/SKU-DEMO-%04d/availability", 1000+(seq%50)), map[string]any{}, seq)
+		entry["http.response"] = buildMaskedResponse(map[string]any{
 			"code":      statusCodeText(status),
 			"available": 42,
 		})
@@ -424,18 +434,18 @@ func buildStandaloneEntry(rng *rand.Rand, env string, spec endpointSpec, ts time
 				fmt.Sprintf("接口处理异常: unexpected downstream failure in %s", spec.Method),
 				"ServiceFacade.java",
 				154,
-				fmt.Sprintf("com.demo.common.exception.ServiceExecutionException: unexpected downstream failure in %s\n\tat com.demo.common.ServiceFacade.execute(ServiceFacade.java:154)\n\tat %s.%s(Controller.java:48)", spec.Method, spec.Controller, spec.Method),
+				fmt.Sprintf("com.demo.common.exception.ServiceExecutionException: unexpected downstream failure in %s\n\tat com.demo.common.ServiceFacade.execute(ServiceFacade.java:154)\n\tat %s.%s(Controller.java:48)", spec.Method, spec.ControllerClass, spec.Method),
 			)
 		} else if level == "WARN" {
 			entry[MsgField] = fmt.Sprintf("接口触发限流告警: Rate limit approaching on %s", spec.Route)
 		} else {
 			entry[MsgField] = fmt.Sprintf("请求处理完成: HTTP request completed for %s", spec.Signature)
 		}
-		entry["http.request"] = buildMaskedRequest(spec.HTTPMethod, spec.Route, map[string]any{
+		entry["http.request"] = buildMaskedRequest(spec.Route, map[string]any{
 			"cardNo": fmt.Sprintf("622202100112%04d", 1000+(seq%9000)),
 			"phone":  fmt.Sprintf("1360013%04d", 1000+(seq%9000)),
 		}, seq)
-		entry["http.response"] = buildMaskedResponse(status, map[string]any{
+		entry["http.response"] = buildMaskedResponse(map[string]any{
 			"code": statusCodeText(status),
 		})
 	}
@@ -458,16 +468,17 @@ func baseEntry(
 	instanceID := spec.Instances[rng.Intn(len(spec.Instances))]
 	entry := LogEntry{
 		TimeField:                     ts.UTC().Format(time.RFC3339Nano),
-		"level":                       level,
+		"severity_text":               level,
 		"deployment.environment.name": env,
 		"service.name":                spec.Service,
 		"service.instance.id":         instanceID,
 		"app.controller":              spec.Controller,
-		"app.method":                  spec.Method,
-		"app.method.signature":        spec.Signature,
-		"http.method":                 spec.HTTPMethod,
+		"app.controller_class":        spec.ControllerClass,
+		"app.handler_method":          spec.Method,
+		"app.handler_signature":       spec.Signature,
+		"http.request.method":         spec.HTTPMethod,
 		"http.route":                  spec.Route,
-		"http.status_code":            statusCode,
+		"http.response.status_code":   statusCode,
 		"duration_ms":                 durationMS,
 		"trace_id":                    traceID,
 		"span_id":                     spanID,
@@ -487,10 +498,9 @@ func attachException(entry LogEntry, exType, exMsg, filePath string, lineNo int,
 	entry["code.lineno"] = lineNo
 }
 
-func buildMaskedRequest(method, path string, body map[string]any, seq int) map[string]any {
+func buildMaskedRequest(path string, body map[string]any, seq int) map[string]any {
 	raw := map[string]any{
-		"method": method,
-		"path":   path,
+		"path": path,
 		"headers": map[string]any{
 			"Content-Type":  "application/json",
 			"Authorization": fmt.Sprintf("Bearer demo-secret-bearer-%06d", seq),
@@ -502,9 +512,8 @@ func buildMaskedRequest(method, path string, body map[string]any, seq int) map[s
 	return MaskSensitiveMap(raw)
 }
 
-func buildMaskedResponse(statusCode int, body map[string]any) map[string]any {
+func buildMaskedResponse(body map[string]any) map[string]any {
 	raw := map[string]any{
-		"status_code": statusCode,
 		"headers": map[string]any{
 			"Content-Type": "application/json",
 		},

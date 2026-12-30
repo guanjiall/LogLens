@@ -33,7 +33,7 @@ LogLens is a lightweight, self-hosted log exploration platform built on **Victor
   ```text
   _stream_fields=deployment.environment.name,service.name,service.instance.id
   ```
-  High-cardinality fields (`trace_id`, `span_id`, `request_id`, `user`, `tenant`, `IP`, full URL, order ID) and application fields (`app.controller`, `app.method`) are **never** used as stream fields—they remain normal indexed fields.
+  High-cardinality fields (`trace_id`, `span_id`, `request_id`, `user`, `tenant`, `IP`, full URL, order ID) and application fields (`app.controller`, `app.controller_class`, `app.handler_method`, `app.handler_signature`) are **never** used as stream fields—they remain normal indexed fields.
 
 ## Quick Start (Docker Compose)
 
@@ -83,11 +83,11 @@ make seed-dry-run
 
 The seeder (`cmd/seed` / `internal/seed`) generates deterministic, 100% synthetic logs and posts them to VictoriaLogs at `/insert/jsonline`:
 - Multiple services (`order-service`, `payment-service`, `inventory-service`, `user-service`) across `prod` and `staging`.
-- Controller and method fields (`app.controller`, `app.method`, `app.method.signature`, `http.route`, `http.status_code`, `duration_ms`).
+- Canonical controller, HTTP, and severity fields (`app.controller`, `app.controller_class`, `app.handler_method`, `app.handler_signature`, `http.route`, `http.request.method`, `http.response.status_code`, `severity_text`, `duration_ms`, `request_id`).
 - Bilingual Chinese and English log messages.
 - Structured exceptions (`exception.type`, `exception.message`, `exception.stacktrace`, `code.filepath`, `code.lineno`).
-- Complete multi-service distributed traces (`trace_id`, `span_id`, `parent_span_id`).
-- Complete `http.request` and `http.response` snapshots with sensitive fields (`Authorization`, `password`, `token`, `phone`, `cardNo`) masked.
+- Complete multi-service distributed traces (`trace_id`, `span_id`, `parent_span_id`, `request_id`).
+- Complete `http.request` (`path`, `headers`, `body`) and `http.response` (`headers`, `body`) snapshots with sensitive fields (`Authorization`, `X-Api-Token`, `password`, `token`, `phone`, `cardNo`) masked.
 - Timestamps distributed across the last 24 hours with `INFO`, `WARN`, and `ERROR` entries.
 
 ## Security & Privacy

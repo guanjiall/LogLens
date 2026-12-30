@@ -30,7 +30,9 @@ func TestStreamFieldsConstraints(t *testing.T) {
 		"url",
 		"order_id",
 		"app.controller",
-		"app.method",
+		"app.controller_class",
+		"app.handler_method",
+		"app.handler_signature",
 	}
 	for _, f := range forbidden {
 		for _, sf := range StreamFields {
@@ -79,10 +81,19 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 	services := map[string]bool{}
 	envs := map[string]bool{}
 	controllers := map[string]bool{}
+	controllerClasses := map[string]bool{}
 	methods := map[string]bool{}
 	levels := map[string]int{}
 	traceServices := map[string]map[string]bool{}
 	hourBuckets := map[int]bool{}
+
+	removedNonCanonicalFields := []string{
+		"app.method",
+		"app.method.signature",
+		"http.method",
+		"http.status_code",
+		"level",
+	}
 
 	hasChinese := false
 	hasEnglish := false
@@ -107,25 +118,45 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 		services[svc] = true
 		envs[env] = true
 
-		// Controller & method fields
+		// Assert removed non-canonical field names are absent
+		for _, legacyField := range removedNonCanonicalFields {
+			if _, exists := e[legacyField]; exists {
+				t.Fatalf("entry[%d] contains removed non-canonical field %q", i, legacyField)
+			}
+		}
+
+		// Canonical controller, handler, HTTP, request, and severity fields
 		ctrl, _ := e["app.controller"].(string)
-		method, _ := e["app.method"].(string)
-		sig, _ := e["app.method.signature"].(string)
+		ctrlClass, _ := e["app.controller_class"].(string)
+		method, _ := e["app.handler_method"].(string)
+		sig, _ := e["app.handler_signature"].(string)
+		httpMethod, _ := e["http.request.method"].(string)
 		route, _ := e["http.route"].(string)
-		if ctrl == "" || method == "" || sig == "" || route == "" {
-			t.Fatalf("entry[%d] missing controller/method/route fields: %+v", i, e)
+		reqID, _ := e["request_id"].(string)
+		if ctrl == "" || ctrlClass == "" || method == "" || sig == "" || httpMethod == "" || route == "" || reqID == "" {
+			t.Fatalf("entry[%d] missing canonical controller/handler/http/request_id fields: %+v", i, e)
 		}
-		if _, ok := e["http.status_code"].(int); !ok {
-			t.Fatalf("entry[%d] missing int http.status_code", i)
+		if strings.Contains(ctrl, ".") {
+			t.Errorf("entry[%d] app.controller should be short controller name, got %q", i, ctrl)
 		}
-		if _, ok := e["duration_ms"].(int); !ok {
-			t.Fatalf("entry[%d] missing int duration_ms", i)
+		if !strings.HasSuffix(ctrlClass, "."+ctrl) {
+			t.Errorf("entry[%d] app.controller_class %q should end with .%s", i, ctrlClass, ctrl)
+		}
+		if statusCode, ok := e["http.response.status_code"].(int); !ok || statusCode <= 0 {
+			t.Fatalf("entry[%d] missing valid int http.response.status_code", i)
+		}
+		if durationMS, ok := e["duration_ms"].(int); !ok || durationMS < 0 {
+			t.Fatalf("entry[%d] missing valid int duration_ms", i)
 		}
 		controllers[ctrl] = true
+		controllerClasses[ctrlClass] = true
 		methods[method] = true
 
-		// Level & timestamp
-		lvl, _ := e["level"].(string)
+		// Severity & timestamp
+		lvl, _ := e["severity_text"].(string)
+		if lvl == "" {
+			t.Fatalf("entry[%d] missing severity_text", i)
+		}
 		levels[lvl]++
 
 		tsStr, _ := e[TimeField].(string)
@@ -175,9 +206,18 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 		if !ok {
 			t.Fatalf("entry[%d] missing http.request snapshot", i)
 		}
+		if _, hasDupMethod := reqMap["method"]; hasDupMethod {
+			t.Errorf("entry[%d] http.request must not include duplicate 'method' key (conflicts with http.request.method)", i)
+		}
+		if reqPath, _ := reqMap["path"].(string); reqPath == "" {
+			t.Errorf("entry[%d] http.request missing path", i)
+		}
 		respMap, ok := e["http.response"].(map[string]any)
 		if !ok {
 			t.Fatalf("entry[%d] missing http.response snapshot", i)
+		}
+		if _, hasDupStatus := respMap["status_code"]; hasDupStatus {
+			t.Errorf("entry[%d] http.response must not include duplicate 'status_code' key (conflicts with http.response.status_code)", i)
 		}
 
 		headers, _ := reqMap["headers"].(map[string]any)
@@ -253,6 +293,9 @@ func TestGenerateCoversAllPR1Requirements(t *testing.T) {
 	}
 	if len(controllers) < 4 {
 		t.Errorf("expected at least 4 distinct controllers, got %d", len(controllers))
+	}
+	if len(controllerClasses) < 4 {
+		t.Errorf("expected at least 4 distinct controller classes, got %d", len(controllerClasses))
 	}
 	if len(methods) < 6 {
 		t.Errorf("expected at least 6 distinct methods, got %d", len(methods))
