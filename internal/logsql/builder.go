@@ -53,6 +53,9 @@ const (
 	RankingSortErrorRate = "error_rate"
 	RankingSortTotal     = "total"
 
+	SortOrderDesc = "desc"
+	SortOrderAsc  = "asc"
+
 	maxFieldRunes   = 256
 	maxKeywordRunes = 512
 )
@@ -100,6 +103,7 @@ type Filter struct {
 	Keyword         string
 	TraceID         string
 	RequestID       string
+	Order           string
 	Limit           int
 	Offset          int
 }
@@ -223,6 +227,17 @@ func NormalizeAndValidate(f Filter, now time.Time) (Filter, error) {
 	f.RequestID = strings.TrimSpace(f.RequestID)
 	f.Keyword = strings.TrimSpace(f.Keyword)
 	f.Level = strings.ToUpper(strings.TrimSpace(f.Level))
+	f.Order = strings.ToLower(strings.TrimSpace(f.Order))
+
+	if f.Order == "" {
+		f.Order = SortOrderDesc
+	}
+	if f.Order != SortOrderDesc && f.Order != SortOrderAsc {
+		return Filter{}, &ValidationError{
+			Field:   "order",
+			Message: fmt.Sprintf("unsupported sort order %q (allowed: asc, desc)", f.Order),
+		}
+	}
 
 	if err := validateExactField("env", f.Env); err != nil {
 		return Filter{}, err
@@ -542,7 +557,11 @@ func buildFilterExpr(f Filter) string {
 func buildSearchExpr(f Filter, limit int) string {
 	var b strings.Builder
 	b.WriteString(buildFilterExpr(f))
-	b.WriteString(" | sort by (_time desc)")
+	order := SortOrderDesc
+	if f.Order == SortOrderAsc {
+		order = SortOrderAsc
+	}
+	b.WriteString(fmt.Sprintf(" | sort by (_time %s)", order))
 	if f.Offset > 0 {
 		b.WriteString(fmt.Sprintf(" | offset %d", f.Offset))
 	}

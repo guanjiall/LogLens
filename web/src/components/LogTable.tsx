@@ -45,7 +45,7 @@ export function LogTable({
           </span>
           {tookMs !== null && <span className="panel-meta">耗时 {tookMs} ms</span>}
         </div>
-        <div className="panel-hint">点击日志行查看摘要（完整详情抽屉将于 PR 5 上线）</div>
+        <div className="panel-hint">点击日志行打开右侧详情抽屉（请求/响应、异常堆栈、链路日志与全部字段）</div>
       </div>
 
       {error ? (
