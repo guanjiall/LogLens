@@ -2,7 +2,16 @@
 
 LogLens is a lightweight, self-hosted log exploration platform built on **VictoriaLogs** and delivered as a **single Go binary with an embedded React/TypeScript/Vite frontend** and SQLite metadata storage.
 
-> **Status:** Phase 1 — PR 1 (Repository Scaffold, Docker Compose, and Synthetic Demo Seeder).
+> **Status:** Phase 1 — Core Log Search, Analytics, Detail Drawer, and Integration/Runbook Documentation (PR 1–6).
+
+## Documentation
+
+以下生产级接入与运维文档位于 `docs/` 目录（简体中文）：
+
+- [本地 POC 运行手册（Local POC Runbook）](docs/local-poc-runbook.md)：Docker Compose 启动、合成数据灌入与重置、UI 核心流程验收及安全部署红线。
+- [Spring Boot 结构化日志接入指南](docs/spring-boot-integration.md)：24 个规范 JSON 字段定义、`HandlerInterceptor` 自动注入、链路追踪透传、HTTP 脱敏快照与 Logback 配置。
+- [存量服务器日志文件采集指南（Fluent Bit & Vector）](docs/log-file-ingestion.md)：实时采集与历史日志导入、多行堆栈合并、`parse_error` 兜底、日志轮转与 `.gz` 归档处理（含 `-retentionPeriod` 与 `_stream_fields` 强制规范）。
+- [ELK 双写平滑迁移指南](docs/elk-dual-write-migration.md)：Elasticsearch + VictoriaLogs 并行双写配置、ECS 字段映射表、四维一致性对账及灰度/只读/下线流程。
 
 ## Architecture (Phase 1)
 
