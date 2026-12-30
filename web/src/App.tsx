@@ -1,95 +1,415 @@
-import { useEffect, useState } from 'react';
+// LogLens 主页面容器：统一管理筛选状态，联动刷新健康检查、分面下拉、直方图、方法排行与日志列表
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  fetchFacets,
+  fetchHealth,
+  fetchHistogram,
+  fetchLogs,
+  fetchMethodRanking,
+  isAbortError,
+} from './api/client.ts';
+import { FilterBar } from './components/FilterBar.tsx';
+import { LogDetailShellDrawer } from './components/LogDetailShellDrawer.tsx';
+import { LogTable } from './components/LogTable.tsx';
+import { MethodRankingPanel } from './components/MethodRankingPanel.tsx';
+import { MetricsAndHistogram } from './components/MetricsAndHistogram.tsx';
+import { TopBar } from './components/TopBar.tsx';
+import type {
+  FacetsResponse,
+  FilterState,
+  HealthResponse,
+  HistogramResponse,
+  LogItem,
+  LogLevelFilter,
+  MethodRankingItem,
+  MethodRankingResponse,
+  RankingSortBy,
+  TimePreset,
+} from './types/api.ts';
+import {
+  applyBucketSelection,
+  applyCascadingDropdownChange,
+  applyMethodRankingDrilldown,
+  buildFacetsRequest,
+  buildHistogramRequest,
+  buildMethodRankingRequest,
+  buildSearchRequest,
+  clearBucketSelection,
+  computePresetTimeRange,
+  createDefaultFilterState,
+  reconcileFilterWithFacets,
+} from './utils/filters.ts';
 import './App.css';
 
-interface HealthPayload {
-  status: string;
-  service: string;
-  version: string;
-}
+const PAGE_LIMIT = 50;
 
 export default function App() {
-  const [health, setHealth] = useState<HealthPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // 顶部后端健康状态
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [healthLoading, setHealthLoading] = useState(true);
 
-  useEffect(() => {
-    let active = true;
-    fetch('/healthz')
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        return (await res.json()) as HealthPayload;
-      })
+  // 共享筛选状态（直方图、方法排行、日志列表、分面下拉统一驱动）
+  const [filter, setFilter] = useState<FilterState>(() => createDefaultFilterState());
+  const [keywordDraft, setKeywordDraft] = useState('');
+  const [rankingSortBy, setRankingSortBy] = useState<RankingSortBy>('error');
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  // 分面下拉候选项状态
+  const [facets, setFacets] = useState<FacetsResponse | null>(null);
+  const [facetsLoading, setFacetsLoading] = useState(false);
+
+  // 直方图与概览指标状态
+  const [histogram, setHistogram] = useState<HistogramResponse | null>(null);
+  const [histogramLoading, setHistogramLoading] = useState(true);
+  const [histogramError, setHistogramError] = useState<string | null>(null);
+
+  // 方法错误排行状态
+  const [ranking, setRanking] = useState<MethodRankingResponse | null>(null);
+  const [rankingLoading, setRankingLoading] = useState(true);
+  const [rankingError, setRankingError] = useState<string | null>(null);
+
+  // 日志列表与分页状态
+  const [logs, setLogs] = useState<LogItem[]>([]);
+  const [logsTotal, setLogsTotal] = useState(0);
+  const [logsHasMore, setLogsHasMore] = useState(false);
+  const [logsTookMs, setLogsTookMs] = useState<number | null>(null);
+  const [logsLoading, setLogsLoading] = useState(true);
+  const [logsLoadingMore, setLogsLoadingMore] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
+
+  // 当前选中的日志行索引（用于高亮与最小化摘要抽屉）
+  const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
+
+  // 记录加载更多请求的取消控制器
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+
+  // 拉取 GET /api/health
+  const loadHealth = useCallback((signal?: AbortSignal) => {
+    setHealthLoading(true);
+    fetchHealth(signal)
       .then((data) => {
-        if (active) {
-          setHealth(data);
-          setError(null);
-        }
+        setHealth(data);
+        setHealthError(null);
       })
       .catch((err: unknown) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'Unable to reach /healthz');
+        if (isAbortError(err)) {
+          return;
+        }
+        setHealthError(err instanceof Error ? err.message : '无法连接后端健康接口');
+      })
+      .finally(() => {
+        setHealthLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadHealth(controller.signal);
+    return () => controller.abort();
+  }, [loadHealth]);
+
+  // 联动拉取分面下拉候选项，并自动清理不兼容的子级已选值
+  useEffect(() => {
+    const controller = new AbortController();
+    setFacetsLoading(true);
+
+    fetchFacets(buildFacetsRequest(filter), controller.signal)
+      .then((data) => {
+        setFacets(data);
+        setFilter((prev) => {
+          const { next, changed } = reconcileFilterWithFacets(prev, data);
+          return changed ? next : prev;
+        });
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) {
+          return;
+        }
+        // 分面加载失败时不阻塞其他区块展示，保留上次可用候选项
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setFacetsLoading(false);
         }
       });
 
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
+  }, [
+    filter.start,
+    filter.end,
+    filter.bucketFilter?.start,
+    filter.bucketFilter?.end,
+    filter.env,
+    filter.service,
+    filter.controller,
+    filter.method,
+    filter.level,
+    refreshTick,
+  ]);
+
+  // 联动拉取直方图与概览指标
+  useEffect(() => {
+    const controller = new AbortController();
+    setHistogramLoading(true);
+    setHistogramError(null);
+
+    fetchHistogram(buildHistogramRequest(filter), controller.signal)
+      .then((data) => {
+        setHistogram(data);
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) {
+          return;
+        }
+        setHistogramError(err instanceof Error ? err.message : '直方图加载失败');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setHistogramLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [filter, refreshTick]);
+
+  // 联动拉取方法错误排行
+  useEffect(() => {
+    const controller = new AbortController();
+    setRankingLoading(true);
+    setRankingError(null);
+
+    fetchMethodRanking(buildMethodRankingRequest(filter, rankingSortBy), controller.signal)
+      .then((data) => {
+        setRanking(data);
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) {
+          return;
+        }
+        setRankingError(err instanceof Error ? err.message : '方法排行加载失败');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setRankingLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [filter, rankingSortBy, refreshTick]);
+
+  // 联动拉取首页日志列表
+  useEffect(() => {
+    loadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    setLogsLoading(true);
+    setLogsError(null);
+    setSelectedRowIndex(null);
+
+    fetchLogs(buildSearchRequest(filter, PAGE_LIMIT, 0), controller.signal)
+      .then((data) => {
+        setLogs(data.items);
+        setLogsTotal(data.total);
+        setLogsHasMore(data.has_more);
+        setLogsTookMs(data.took_ms);
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) {
+          return;
+        }
+        setLogsError(err instanceof Error ? err.message : '日志列表加载失败');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLogsLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [filter, refreshTick]);
+
+  // 加载下一页日志（追加模式）
+  const handleLoadMore = useCallback(() => {
+    if (logsLoadingMore || !logsHasMore) {
+      return;
+    }
+    loadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
+    setLogsLoadingMore(true);
+
+    fetchLogs(buildSearchRequest(filter, PAGE_LIMIT, logs.length), controller.signal)
+      .then((data) => {
+        setLogs((prev) => [...prev, ...data.items]);
+        setLogsTotal(data.total);
+        setLogsHasMore(data.has_more);
+        setLogsTookMs(data.took_ms);
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) {
+          return;
+        }
+        setLogsError(err instanceof Error ? err.message : '加载更多日志失败');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLogsLoadingMore(false);
+        }
+      });
+  }, [filter, logs.length, logsHasMore, logsLoadingMore]);
+
+  // 切换快捷时间预设（同时清除时间桶下钻）
+  const handlePresetChange = useCallback((preset: Exclude<TimePreset, 'custom'>) => {
+    const { start, end } = computePresetTimeRange(preset);
+    setFilter((prev) => ({
+      ...prev,
+      preset,
+      start,
+      end,
+      bucketFilter: null,
+    }));
   }, []);
 
+  // 应用自定义起止时间
+  const handleCustomTimeApply = useCallback((startISO: string, endISO: string) => {
+    setFilter((prev) => ({
+      ...prev,
+      preset: 'custom',
+      start: startISO,
+      end: endISO,
+      bucketFilter: null,
+    }));
+  }, []);
+
+  // 级联下拉变更
+  const handleCascadingChange = useCallback(
+    (field: 'env' | 'service' | 'controller' | 'method', value: string) => {
+      setFilter((prev) => applyCascadingDropdownChange(prev, field, value));
+    },
+    [],
+  );
+
+  // 日志级别变更
+  const handleLevelChange = useCallback((level: LogLevelFilter) => {
+    setFilter((prev) => ({ ...prev, level }));
+  }, []);
+
+  // 提交关键词查询（或重新触发当前预设时间刷新）
+  const handleSearchSubmit = useCallback(() => {
+    const trimmed = keywordDraft.trim();
+    setFilter((prev) => {
+      if (prev.keyword === trimmed) {
+        // 条件未变时手动递增 refreshTick 触发刷新
+        setRefreshTick((t) => t + 1);
+        return prev;
+      }
+      return {
+        ...prev,
+        keyword: trimmed,
+      };
+    });
+  }, [keywordDraft]);
+
+  // 重置所有筛选条件至默认 24h
+  const handleReset = useCallback(() => {
+    setKeywordDraft('');
+    setSelectedRowIndex(null);
+    setFilter(createDefaultFilterState());
+  }, []);
+
+  // 直方图单桶点击或连续拖选
+  const handleSelectBuckets = useCallback(
+    (startIndex: number, endIndex: number) => {
+      if (!histogram?.buckets.length) {
+        return;
+      }
+      setFilter((prev) => applyBucketSelection(prev, histogram.buckets, startIndex, endIndex));
+    },
+    [histogram],
+  );
+
+  // 一键清除直方图时间桶筛选
+  const handleClearBucketFilter = useCallback(() => {
+    setFilter((prev) => clearBucketSelection(prev));
+  }, []);
+
+  // 点击方法排行行：填充 service / controller / method 并切换到 ERROR 级别
+  const handleSelectRankingMethod = useCallback((item: MethodRankingItem) => {
+    setFilter((prev) => applyMethodRankingDrilldown(prev, item));
+  }, []);
+
+  const triggerRetry = useCallback(() => {
+    setRefreshTick((t) => t + 1);
+  }, []);
+
+  const selectedLog: LogItem | null =
+    selectedRowIndex !== null && selectedRowIndex >= 0 && selectedRowIndex < logs.length
+      ? logs[selectedRowIndex]
+      : null;
+
   return (
-    <div className="shell">
-      <header className="header">
-        <div className="brand">
-          <span className="brand-dot" aria-hidden="true" />
-          <span className="brand-name">LogLens</span>
-          <span className="badge">Phase 1 Scaffold</span>
-        </div>
-        <div className={`status-pill ${health?.status === 'ok' ? 'ok' : error ? 'err' : 'loading'}`}>
-          <span className="status-indicator" aria-hidden="true" />
-          {health?.status === 'ok'
-            ? `Backend healthy (${health.version})`
-            : error
-              ? `Health check failed: ${error}`
-              : 'Checking /healthz...'}
-        </div>
-      </header>
+    <div className="console-app">
+      <TopBar
+        health={health}
+        healthError={healthError}
+        healthLoading={healthLoading}
+        onRefreshHealth={() => loadHealth()}
+      />
 
-      <main className="main">
-        <section className="hero">
-          <h1>LogLens is running</h1>
-          <p className="subtitle">
-            Single-binary Go server with embedded React + TypeScript + Vite assets, backed by an
-            internal-only VictoriaLogs instance and SQLite metadata storage.
-          </p>
-        </section>
+      <main className="console-main">
+        <FilterBar
+          filter={filter}
+          keywordDraft={keywordDraft}
+          facets={facets}
+          facetsLoading={facetsLoading}
+          searching={logsLoading || histogramLoading}
+          onKeywordDraftChange={setKeywordDraft}
+          onPresetChange={handlePresetChange}
+          onCustomTimeApply={handleCustomTimeApply}
+          onCascadingChange={handleCascadingChange}
+          onLevelChange={handleLevelChange}
+          onSearchSubmit={handleSearchSubmit}
+          onReset={handleReset}
+        />
 
-        <section className="grid" aria-label="Architecture summary">
-          <article className="card">
-            <h2>Embedded Frontend</h2>
-            <p>
-              Compiled with Vite and embedded directly into the Go binary via <code>embed.FS</code>.
-              Full search, facets, histograms, and log detail views arrive in upcoming PRs.
-            </p>
-          </article>
+        <MetricsAndHistogram
+          histogram={histogram}
+          loading={histogramLoading}
+          error={histogramError}
+          bucketFilter={filter.bucketFilter}
+          onSelectBuckets={handleSelectBuckets}
+          onClearBucketFilter={handleClearBucketFilter}
+          onRetry={triggerRetry}
+        />
 
-          <article className="card">
-            <h2>Internal-Only VictoriaLogs</h2>
-            <p>
-              VictoriaLogs runs exclusively on the internal Docker network with zero host port
-              exposure. All ingestion uses low-cardinality stream fields.
-            </p>
-          </article>
+        <MethodRankingPanel
+          ranking={ranking}
+          loading={rankingLoading}
+          error={rankingError}
+          sortBy={rankingSortBy}
+          activeFilter={filter}
+          onSortChange={setRankingSortBy}
+          onSelectMethod={handleSelectRankingMethod}
+          onRetry={triggerRetry}
+        />
 
-          <article className="card">
-            <h2>Synthetic Demo Seeder</h2>
-            <p>
-              Run <code>make seed</code> to populate 100% synthetic bilingual logs, exceptions,
-              multi-service traces, and masked HTTP snapshots.
-            </p>
-          </article>
-        </section>
+        <LogTable
+          items={logs}
+          total={logsTotal}
+          hasMore={logsHasMore}
+          tookMs={logsTookMs}
+          loading={logsLoading}
+          loadingMore={logsLoadingMore}
+          error={logsError}
+          selectedIndex={selectedRowIndex}
+          onSelectRow={setSelectedRowIndex}
+          onLoadMore={handleLoadMore}
+          onRetry={triggerRetry}
+        />
       </main>
+
+      <LogDetailShellDrawer item={selectedLog} onClose={() => setSelectedRowIndex(null)} />
     </div>
   );
 }

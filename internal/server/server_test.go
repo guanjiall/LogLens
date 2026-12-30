@@ -44,6 +44,33 @@ func TestHealthzEndpoint(t *testing.T) {
 	}
 }
 
+func TestAPIHealthEndpoint(t *testing.T) {
+	cfg := config.Config{
+		Addr:            ":8080",
+		VictoriaLogsURL: "http://victorialogs:9428",
+		SQLitePath:      ":memory:",
+		LogLevel:        "info",
+		Env:             "staging",
+	}
+
+	h := NewHandler(cfg, fstest.MapFS{}, testLogger())
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/health status = %d, want %d", rec.Code, http.StatusOK)
+	}
+
+	var payload healthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode /api/health JSON: %v", err)
+	}
+	if payload.Status != "ok" || payload.Service != "loglens" || payload.Env != "staging" || payload.Version == "" {
+		t.Errorf("unexpected /api/health payload: %+v", payload)
+	}
+}
+
 func TestEmbeddedSPAServingAndFallback(t *testing.T) {
 	mockFS := fstest.MapFS{
 		"dist/index.html":        &fstest.MapFile{Data: []byte("<!doctype html><html><body>LogLens SPA</body></html>")},

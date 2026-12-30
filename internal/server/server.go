@@ -28,6 +28,7 @@ type healthResponse struct {
 	Status  string `json:"status"`
 	Service string `json:"service"`
 	Version string `json:"version"`
+	Env     string `json:"env,omitempty"`
 }
 
 type errorResponse struct {
@@ -63,14 +64,19 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 		trustProxyHeaders: cfg.TrustProxyHeaders,
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+	// 健康检查处理器同时挂载在 /healthz（容器探针）与 /api/health（前端顶部状态栏）。
+	healthHandler := func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, healthResponse{
 			Status:  "ok",
 			Service: "loglens",
 			Version: Version,
+			Env:     cfg.Env,
 		})
-	})
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthHandler)
+	mux.HandleFunc("GET /api/health", healthHandler)
 
 	mux.HandleFunc("POST /api/search", api.handleSearch)
 	mux.HandleFunc("POST /api/search/facets", api.handleSearchFacets)

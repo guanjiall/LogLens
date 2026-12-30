@@ -378,4 +378,3 @@ func TestBuildMethodRankingQuery_CanonicalAndInjectionPrevention(t *testing.T) {
 		t.Errorf("expected total desc sort clause, got %q", qByTotal)
 	}
 }
-
