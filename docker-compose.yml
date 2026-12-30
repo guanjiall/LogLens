@@ -1,0 +1,62 @@
+services:
+  victorialogs:
+    image: ${VICTORIALOGS_IMAGE:-victoriametrics/victoria-logs:v1.18.0-victorialogs}
+    restart: unless-stopped
+    command:
+      - "-storageDataPath=/victoria-logs-data"
+      - "-retentionPeriod=${VICTORIALOGS_RETENTION_PERIOD:-14d}"
+      - "-httpListenAddr=:9428"
+    # SECURITY: VictoriaLogs is strictly internal-only. Never add a `ports:` mapping here.
+    volumes:
+      - victorialogs-data:/victoria-logs-data
+    networks:
+      - loglens-internal
+
+  loglens:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - victorialogs
+    ports:
+      - "${LOGLENS_PORT:-8080}:8080"
+    environment:
+      LOGLENS_ADDR: "${LOGLENS_ADDR:-:8080}"
+      LOGLENS_VICTORIALOGS_URL: "${LOGLENS_VICTORIALOGS_URL:-http://victorialogs:9428}"
+      LOGLENS_SQLITE_PATH: "${LOGLENS_SQLITE_PATH:-/data/loglens.db}"
+      LOGLENS_LOG_LEVEL: "${LOGLENS_LOG_LEVEL:-info}"
+      LOGLENS_ENV: "${LOGLENS_ENV:-development}"
+    volumes:
+      - loglens-data:/data
+    networks:
+      - loglens-internal
+      - loglens-public
+
+  seed:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles:
+      - seed
+    depends_on:
+      - victorialogs
+    entrypoint: ["/usr/local/bin/loglens-seed"]
+    environment:
+      VICTORIALOGS_URL: "${LOGLENS_VICTORIALOGS_URL:-http://victorialogs:9428}"
+      SEED_COUNT: "${SEED_COUNT:-300}"
+      SEED_HOURS: "${SEED_HOURS:-24}"
+      SEED_RANDOM_SEED: "${SEED_RANDOM_SEED:-42}"
+    networks:
+      - loglens-internal
+
+networks:
+  loglens-internal:
+    driver: bridge
+    internal: true
+  loglens-public:
+    driver: bridge
+
+volumes:
+  victorialogs-data:
+  loglens-data:

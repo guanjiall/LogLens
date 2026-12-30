@@ -1,0 +1,24 @@
+# Build outputs
+/bin/
+*.exe
+*.out
+coverage.out
+
+# Local environment & runtime data
+.env
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Frontend dependencies and build artifacts (keep .gitkeep for go:embed)
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
