@@ -500,3 +500,58 @@ export interface DeleteSavedQueryResponse {
   status: string;
   deleted_id: number;
 }
+
+// 单个服务的采集健康状态枚举
+export type ServiceHealthStatus = 'healthy' | 'warning' | 'stale';
+
+// 采集健康视图支持的快捷时间预设
+export type DataQualityPreset = '15m' | '1h' | '6h' | '24h' | '3d' | '7d';
+
+// POST /api/analytics/data-quality 请求体
+export interface DataQualityRequest {
+  start?: string;
+  end?: string;
+  preset?: DataQualityPreset;
+  env?: string;
+  service?: string;
+}
+
+// 采集健康与数据质量全局汇总指标
+export interface DataQualitySummary {
+  active_services: number;
+  healthy_services: number;
+  warning_services: number;
+  stale_services: number;
+  total_logs: number;
+  error_logs: number;
+  error_rate: number;
+  missing_controller_count: number;
+  missing_controller_rate: number;
+  missing_trace_id_count: number;
+  missing_trace_id_rate: number;
+}
+
+// 单个服务（及可选环境维度）的采集健康与数据质量指标
+export interface DataQualityServiceItem {
+  'service.name': string;
+  'deployment.environment.name'?: string;
+  health_status: ServiceHealthStatus;
+  health_reasons: string[];
+  last_log_time: string;
+  seconds_since_last_log: number;
+  total_logs: number;
+  error_logs: number;
+  error_rate: number;
+  missing_controller_count: number;
+  missing_controller_rate: number;
+  missing_trace_id_count: number;
+  missing_trace_id_rate: number;
+}
+
+// POST /api/analytics/data-quality 响应体
+export interface DataQualityResponse {
+  summary: DataQualitySummary;
+  items: DataQualityServiceItem[];
+  took_ms: number;
+  time_range: TimeRangeMetadata;
+}

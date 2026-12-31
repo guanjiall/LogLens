@@ -13,6 +13,7 @@ import {
 import { AdminManagementDrawer, type AdminTab } from './components/AdminManagementDrawer.tsx';
 import { ChangePasswordModal } from './components/ChangePasswordModal.tsx';
 import { FilterBar } from './components/FilterBar.tsx';
+import { IngestionHealthDrawer } from './components/IngestionHealthDrawer.tsx';
 import { LogDetailDrawer } from './components/LogDetailDrawer.tsx';
 import { LogTable, type LogActionFeedback } from './components/LogTable.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
@@ -23,6 +24,8 @@ import { SavedQueriesDrawer } from './components/SavedQueriesDrawer.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import type {
   AuthUser,
+  DataQualityPreset,
+  DataQualityServiceItem,
   ExportFormat,
   FacetsResponse,
   FilterState,
@@ -58,6 +61,7 @@ import {
   reconcileFilterWithFacets,
 } from './utils/filters.ts';
 import { isSameLogRecord } from './utils/logDetail.ts';
+import { applyServiceHealthDrilldown } from './utils/dataQuality.ts';
 import { executeCopyLogsQL, executeLogExport } from './utils/exportLogs.ts';
 import {
   buildShareableFilterURL,
@@ -141,9 +145,10 @@ export default function App() {
   // 当前正在右侧抽屉查看的日志记录（支持从主表格或链路日志标签页无缝切换）
   const [selectedLog, setSelectedLog] = useState<LogItem | null>(null);
 
-  // 管理员控制台抽屉（用户管理/在线会话/审计日志）与个人修改密码弹窗开关状态
+  // 管理员控制台抽屉（用户管理/在线会话/审计日志）、采集健康抽屉与个人修改密码弹窗开关状态
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [adminDrawerTab, setAdminDrawerTab] = useState<AdminTab>('users');
+  const [ingestionHealthOpen, setIngestionHealthOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   // 记录加载更多请求的取消控制器
@@ -226,6 +231,7 @@ export default function App() {
     setUnauthorizedHandler(() => {
       setSelectedLog(null);
       setAdminDrawerOpen(false);
+      setIngestionHealthOpen(false);
       setChangePasswordOpen(false);
       setSaveQueryModalOpen(false);
       setSavedQueriesDrawerOpen(false);
@@ -563,6 +569,18 @@ export default function App() {
     setFilter((prev) => applyMethodRankingDrilldown(prev, item));
   }, []);
 
+  // 点击采集健康表格中的服务行：关闭抽屉并下钻至该服务（及对应环境与时间范围）的日志检索视图
+  const handleDrilldownServiceHealth = useCallback(
+    (item: DataQualityServiceItem, preset: DataQualityPreset) => {
+      setIngestionHealthOpen(false);
+      setSelectedLog(null);
+      setKeywordDraft('');
+      setFilter((prev) => applyServiceHealthDrilldown(prev, item, preset));
+      setRefreshTick((t) => t + 1);
+    },
+    [],
+  );
+
   const triggerRetry = useCallback(() => {
     setRefreshTick((t) => t + 1);
   }, []);
@@ -650,6 +668,7 @@ export default function App() {
     setLoggingOut(false);
     setSelectedLog(null);
     setAdminDrawerOpen(false);
+    setIngestionHealthOpen(false);
     setChangePasswordOpen(false);
     setSaveQueryModalOpen(false);
     setSavedQueriesDrawerOpen(false);
@@ -691,7 +710,9 @@ export default function App() {
         healthLoading={healthLoading}
         user={auth.user}
         loggingOut={loggingOut}
+        ingestionHealthOpen={ingestionHealthOpen}
         onRefreshHealth={() => loadHealth()}
+        onOpenIngestionHealth={() => setIngestionHealthOpen((prev) => !prev)}
         onOpenAdminPanel={() => {
           if (auth.user?.role === 'admin') {
             setAdminDrawerTab('users');
@@ -795,6 +816,14 @@ export default function App() {
           }}
         />
       )}
+
+      <IngestionHealthDrawer
+        open={ingestionHealthOpen}
+        initialEnv={filter.env}
+        availableEnvs={(facets?.environments ?? []).map((e) => e.value)}
+        onClose={() => setIngestionHealthOpen(false)}
+        onDrilldownService={handleDrilldownServiceHealth}
+      />
 
       <ChangePasswordModal
         open={changePasswordOpen}

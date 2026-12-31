@@ -13,6 +13,8 @@ import type {
   CreateSavedQueryResponse,
   CreateUserRequest,
   CreateUserResponse,
+  DataQualityRequest,
+  DataQualityResponse,
   DeleteSavedQueryResponse,
   ExportLogsRequest,
   ExportLogsResult,
@@ -273,6 +275,18 @@ export function fetchMethodRanking(
 ): Promise<MethodRankingResponse> {
   return postJSON<MethodRankingRequest, MethodRankingResponse>(
     '/api/methods/ranking',
+    payload,
+    signal,
+  );
+}
+
+// 查询采集健康与数据质量指标（POST /api/analytics/data-quality）
+export function fetchDataQuality(
+  payload: DataQualityRequest,
+  signal?: AbortSignal,
+): Promise<DataQualityResponse> {
+  return postJSON<DataQualityRequest, DataQualityResponse>(
+    '/api/analytics/data-quality',
     payload,
     signal,
   );

@@ -160,6 +160,7 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	mux.Handle("POST /api/search/facets", requireViewerOrAdminWrite(api.handleSearchFacets))
 	mux.Handle("POST /api/search/histogram", requireViewerOrAdminWrite(api.handleSearchHistogram))
 	mux.Handle("POST /api/methods/ranking", requireViewerOrAdminWrite(api.handleMethodRanking))
+	mux.Handle("POST /api/analytics/data-quality", requireViewerOrAdminWrite(api.handleDataQuality))
 
 	// 已保存查询接口（按当前认证用户严格隔离，写接口强制 CSRF 校验）
 	mux.Handle("GET /api/saved-queries", requireViewerOrAdminRead(api.handleListSavedQueries))
