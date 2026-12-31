@@ -11,7 +11,9 @@ interface TopBarProps {
   healthLoading: boolean;
   user: AuthUser;
   loggingOut: boolean;
+  ingestionHealthOpen: boolean;
   onRefreshHealth: () => void;
+  onOpenIngestionHealth: () => void;
   onOpenAdminPanel: () => void;
   onOpenAuditLogs: () => void;
   onOpenChangePassword: () => void;
@@ -24,7 +26,9 @@ export function TopBar({
   healthLoading,
   user,
   loggingOut,
+  ingestionHealthOpen,
   onRefreshHealth,
+  onOpenIngestionHealth,
   onOpenAdminPanel,
   onOpenAuditLogs,
   onOpenChangePassword,
@@ -79,6 +83,26 @@ export function TopBar({
       </div>
 
       <div className="topbar-right">
+        {/* 采集健康与数据质量入口按钮（viewer 与 admin 均可访问） */}
+        <button
+          type="button"
+          className={`topbar-chip dq-nav-btn ${ingestionHealthOpen ? 'active' : ''}`}
+          onClick={onOpenIngestionHealth}
+          aria-pressed={ingestionHealthOpen}
+          title="查看各服务日志采集活跃度、ERROR 率与字段完整性"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M3 12H7L10 5L14 19L17 12H21"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>采集健康</span>
+        </button>
+
         {/* 运行环境标识 */}
         <div className="topbar-chip topbar-env" title="当前后端运行环境（来自 GET /api/health）">
           <span className="chip-label">ENV</span>

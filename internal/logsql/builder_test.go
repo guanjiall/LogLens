@@ -475,3 +475,46 @@ func TestBuildDisplayQueryAndExportQuery(t *testing.T) {
 	}
 }
 
+func TestBuildDataQualityQuery_EscapingAndSafety(t *testing.T) {
+	start := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	q, err := BuildDataQualityQuery(Filter{
+		Start:   start,
+		End:     end,
+		Env:     `prod" | drop`,
+		Service: `order-service" OR *`,
+	})
+	if err != nil {
+		t.Fatalf("BuildDataQualityQuery() unexpected error: %v", err)
+	}
+
+	wantClauses := []string{
+		`_time:[2026-06-14T12:00:00Z, 2026-06-15T12:00:00Z]`,
+		`deployment.environment.name:="prod\" | drop"`,
+		`service.name:="order-service\" OR *"`,
+		`| stats by (service.name, deployment.environment.name)`,
+		`count() as total_logs`,
+		`max(_time) as last_log_time`,
+		`count() if (severity_text:in("ERROR", "FATAL")) as error_logs`,
+		`count() if (app.controller:"") as missing_controller_count`,
+		`count() if (trace_id:"") as missing_trace_id_count`,
+		`| sort by (total_logs desc) | limit 1000`,
+	}
+	for _, want := range wantClauses {
+		if !strings.Contains(q, want) {
+			t.Errorf("BuildDataQualityQuery() = %q, missing %q", q, want)
+		}
+	}
+
+	// 包含控制字符或换行符的 env/service 必须被拒绝
+	if _, err := BuildDataQualityQuery(Filter{
+		Start:   start,
+		End:     end,
+		Service: "order-service\n| delete",
+	}); err == nil {
+		t.Errorf("expected validation error for newline in service")
+	}
+}
+
+

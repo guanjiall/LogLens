@@ -45,9 +45,10 @@ const (
 	MaxLimit     = 500
 	MaxOffset    = 10000
 
-	DefaultRankingLimit = 20
-	MaxRankingLimit     = 100
-	maxRankingStatsRows = 1000
+	DefaultRankingLimit     = 20
+	MaxRankingLimit         = 100
+	maxRankingStatsRows     = 1000
+	maxDataQualityStatsRows = 1000
 
 	RankingSortError     = "error"
 	RankingSortErrorRate = "error_rate"
@@ -540,6 +541,28 @@ func BuildMethodRankingQuery(f Filter, sortBy string) (string, error) {
 		FieldSeverity,
 		sortClause,
 		maxRankingStatsRows,
+	), nil
+}
+
+// BuildDataQualityQuery 构造按服务与环境维度聚合采集健康与数据质量指标的安全 LogsQL 统计查询，
+// 返回日志总量、最近日志时间、ERROR/FATAL 数、app.controller 缺失数与 trace_id 缺失数。
+func BuildDataQualityQuery(f Filter) (string, error) {
+	nf, err := NormalizeAndValidate(f, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+
+	filterExpr := buildFilterExpr(nf)
+	return fmt.Sprintf(
+		`%s | stats by (%s, %s) count() as total_logs, max(%s) as last_log_time, count() if (%s:in("ERROR", "FATAL")) as error_logs, count() if (%s:"") as missing_controller_count, count() if (%s:"") as missing_trace_id_count | sort by (total_logs desc) | limit %d`,
+		filterExpr,
+		FieldService,
+		FieldEnv,
+		FieldTime,
+		FieldSeverity,
+		FieldController,
+		FieldTraceID,
+		maxDataQualityStatsRows,
 	), nil
 }
 
