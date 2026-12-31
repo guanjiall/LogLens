@@ -22,6 +22,8 @@ interface FilterBarProps {
   facets: FacetsResponse | null;
   facetsLoading: boolean;
   searching: boolean;
+  savedQueriesCount: number;
+  savedActionNotice: string | null;
   onKeywordDraftChange: (value: string) => void;
   onPresetChange: (preset: Exclude<TimePreset, 'custom'>) => void;
   onCustomTimeApply: (startISO: string, endISO: string) => void;
@@ -29,6 +31,9 @@ interface FilterBarProps {
   onLevelChange: (level: LogLevelFilter) => void;
   onSearchSubmit: () => void;
   onReset: () => void;
+  onOpenSaveQuery: () => void;
+  onOpenSavedQueries: () => void;
+  onCopyShareLink: () => void;
 }
 
 export function FilterBar({
@@ -37,6 +42,8 @@ export function FilterBar({
   facets,
   facetsLoading,
   searching,
+  savedQueriesCount,
+  savedActionNotice,
   onKeywordDraftChange,
   onPresetChange,
   onCustomTimeApply,
@@ -44,6 +51,9 @@ export function FilterBar({
   onLevelChange,
   onSearchSubmit,
   onReset,
+  onOpenSaveQuery,
+  onOpenSavedQueries,
+  onCopyShareLink,
 }: FilterBarProps) {
   const [timeOpen, setTimeOpen] = useState(false);
   const [customStart, setCustomStart] = useState('');
@@ -309,6 +319,42 @@ export function FilterBar({
           </button>
         </div>
       </form>
+
+      {/* 保存查询与分享链接工具栏 */}
+      <div className="filter-saved-strip">
+        <div className="filter-saved-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onOpenSaveQuery}
+          >
+            保存当前查询
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onOpenSavedQueries}
+          >
+            已保存查询
+            {savedQueriesCount > 0 && (
+              <span className="saved-count-badge">{savedQueriesCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onCopyShareLink}
+            title="复制仅含安全筛选条件的分享链接"
+          >
+            复制分享链接
+          </button>
+        </div>
+        {savedActionNotice && (
+          <span className="filter-saved-notice" role="status">
+            {savedActionNotice}
+          </span>
+        )}
+      </div>
     </section>
   );
 }

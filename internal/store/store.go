@@ -24,6 +24,9 @@ const (
 // ErrDuplicateUsername 表示创建用户时用户名已存在冲突。
 var ErrDuplicateUsername = errors.New("username already exists")
 
+// ErrDuplicateSavedQueryName 表示同一用户下已存在同名的已保存查询。
+var ErrDuplicateSavedQueryName = errors.New("saved query name already exists")
+
 // User 表示 SQLite 中的本地 LogLens 用户/操作者记录。
 type User struct {
 	ID           int64      `json:"id"`
@@ -61,6 +64,17 @@ type ActiveSession struct {
 	UserAgent   string    `json:"user_agent,omitempty"`
 	ExpiresAt   time.Time `json:"expires_at"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// SavedQuery 表示 SQLite 中按用户严格隔离的已保存筛选查询记录。
+type SavedQuery struct {
+	ID          int64     `json:"id"`
+	UserID      int64     `json:"user_id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	FiltersJSON string    `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // AuditLogEntry 表示写入 SQLite 的可审计操作记录（例如日志检索）。
@@ -168,6 +182,17 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 		sql: `
 ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
+`,
+	},
+	{
+		version: 4,
+		name:    "saved_queries_user_isolation_indexes",
+		sql: `
+CREATE INDEX IF NOT EXISTS idx_saved_queries_user_updated
+	ON saved_queries(user_id, updated_at DESC, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_queries_user_name_unique
+	ON saved_queries(user_id, name COLLATE NOCASE)
+	WHERE user_id IS NOT NULL;
 `,
 	},
 }
@@ -902,4 +927,136 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error
 		return "", false, fmt.Errorf("query setting %q: %w", key, err)
 	}
 	return val, true, nil
+}
+
+// CreateSavedQuery 为指定用户创建一条已保存查询记录；同一用户下名称重复时返回 ErrDuplicateSavedQueryName。
+func (s *Store) CreateSavedQuery(ctx context.Context, userID int64, name, description, filtersJSON string) (*SavedQuery, error) {
+	if userID <= 0 {
+		return nil, fmt.Errorf("user_id must be positive")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("saved query name must not be empty")
+	}
+	description = strings.TrimSpace(description)
+	filtersJSON = strings.TrimSpace(filtersJSON)
+	if filtersJSON == "" {
+		return nil, fmt.Errorf("filters_json must not be empty")
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, `
+INSERT INTO saved_queries (user_id, name, description, filters_json, is_shared, created_at, updated_at)
+VALUES (?, ?, ?, ?, 0, ?, ?)`,
+		userID, name, description, filtersJSON, now, now,
+	)
+	if err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, fmt.Errorf("create saved query %q: %w", name, ErrDuplicateSavedQueryName)
+		}
+		return nil, fmt.Errorf("create saved query %q: %w", name, err)
+	}
+
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("read created saved query id: %w", err)
+	}
+	return s.GetSavedQueryByIDForUser(ctx, id, userID)
+}
+
+// GetSavedQueryByIDForUser 仅当记录归属于指定 userID 时返回对应已保存查询，确保严格用户隔离。
+func (s *Store) GetSavedQueryByIDForUser(ctx context.Context, id, userID int64) (*SavedQuery, error) {
+	if id <= 0 || userID <= 0 {
+		return nil, nil
+	}
+	row := s.db.QueryRowContext(ctx, `
+SELECT id, user_id, name, description, filters_json, created_at, updated_at
+FROM saved_queries
+WHERE id = ? AND user_id = ?`, id, userID)
+	item, err := scanSavedQueryRow(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query saved query %d for user %d: %w", id, userID, err)
+	}
+	return item, nil
+}
+
+// ListSavedQueriesByUser 按更新时间与创建时间倒序返回指定用户拥有的全部已保存查询。
+func (s *Store) ListSavedQueriesByUser(ctx context.Context, userID int64) ([]SavedQuery, error) {
+	if userID <= 0 {
+		return []SavedQuery{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, user_id, name, description, filters_json, created_at, updated_at
+FROM saved_queries
+WHERE user_id = ?
+ORDER BY updated_at DESC, created_at DESC, id DESC`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list saved queries for user %d: %w", userID, err)
+	}
+	defer rows.Close()
+
+	items := make([]SavedQuery, 0)
+	for rows.Next() {
+		item, err := scanSavedQueryRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan saved query row: %w", err)
+		}
+		items = append(items, *item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate saved queries: %w", err)
+	}
+	return items, nil
+}
+
+// DeleteSavedQueryForUser 仅删除归属于指定 userID 的已保存查询；不存在或归属他人时返回 sql.ErrNoRows。
+func (s *Store) DeleteSavedQueryForUser(ctx context.Context, id, userID int64) (*SavedQuery, error) {
+	if id <= 0 || userID <= 0 {
+		return nil, sql.ErrNoRows
+	}
+	existing, err := s.GetSavedQueryByIDForUser(ctx, id, userID)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, sql.ErrNoRows
+	}
+
+	res, err := s.db.ExecContext(ctx, `DELETE FROM saved_queries WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return nil, fmt.Errorf("delete saved query %d for user %d: %w", id, userID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("check deleted saved query rows: %w", err)
+	}
+	if affected == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return existing, nil
+}
+
+func scanSavedQueryRow(scanner rowScanner) (*SavedQuery, error) {
+	var (
+		item      SavedQuery
+		createdAt string
+		updatedAt string
+	)
+	if err := scanner.Scan(
+		&item.ID,
+		&item.UserID,
+		&item.Name,
+		&item.Description,
+		&item.FiltersJSON,
+		&createdAt,
+		&updatedAt,
+	); err != nil {
+		return nil, err
+	}
+	item.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
+	item.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
+	return &item, nil
 }
