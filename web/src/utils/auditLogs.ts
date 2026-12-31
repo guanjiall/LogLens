@@ -36,6 +36,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'admin.user.reset_password': '重置用户密码',
   'admin.user.revoke_sessions': '清理用户全部会话',
   'admin.session.revoke': '强制单会话下线',
+  'alert_rule.create': '创建告警规则',
+  'alert_rule.update': '更新告警规则',
+  'alert_rule.delete': '删除告警规则',
+  'alert_rule.test': '测试告警规则',
 };
 
 // 判断当前用户是否有权访问管理员审计日志查看器（仅 admin 可见）

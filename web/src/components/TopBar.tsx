@@ -12,8 +12,10 @@ interface TopBarProps {
   user: AuthUser;
   loggingOut: boolean;
   ingestionHealthOpen: boolean;
+  alertRulesOpen: boolean;
   onRefreshHealth: () => void;
   onOpenIngestionHealth: () => void;
+  onOpenAlertRules: () => void;
   onOpenAdminPanel: () => void;
   onOpenAuditLogs: () => void;
   onOpenChangePassword: () => void;
@@ -27,8 +29,10 @@ export function TopBar({
   user,
   loggingOut,
   ingestionHealthOpen,
+  alertRulesOpen,
   onRefreshHealth,
   onOpenIngestionHealth,
+  onOpenAlertRules,
   onOpenAdminPanel,
   onOpenAuditLogs,
   onOpenChangePassword,
@@ -101,6 +105,33 @@ export function TopBar({
             />
           </svg>
           <span>采集健康</span>
+        </button>
+
+        {/* 告警规则与告警历史入口按钮（viewer 只读，admin 可管理） */}
+        <button
+          type="button"
+          className={`topbar-chip alert-nav-btn ${alertRulesOpen ? 'active' : ''}`}
+          onClick={onOpenAlertRules}
+          aria-pressed={alertRulesOpen}
+          title="查看与管理告警规则、测试 Webhook 推送及告警历史"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M18 8A6 6 0 0 0 6 8C6 15 3 17 3 17H21C21 17 18 15 18 8Z"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M13.73 21A2 2 0 0 1 10.27 21"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>告警规则</span>
         </button>
 
         {/* 运行环境标识 */}

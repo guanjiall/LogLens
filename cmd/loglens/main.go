@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/guanjiall/LogLens/internal/alert"
 	"github.com/guanjiall/LogLens/internal/config"
 	"github.com/guanjiall/LogLens/internal/server"
 	"github.com/guanjiall/LogLens/internal/store"
@@ -70,11 +71,26 @@ func main() {
 		MaxConcurrentQueries: cfg.MaxConcurrentQueries,
 	})
 
+	// 初始化并启动后台告警规则周期评估器；退出时通过 context 优雅停止，防止 goroutine 泄漏。
+	alertEvaluator := alert.NewEvaluator(alert.Options{
+		Store:    st,
+		VL:       vlClient,
+		Interval: cfg.AlertEvalInterval,
+		Logger:   logger,
+	})
+	evalCtx, evalCancel := context.WithCancel(context.Background())
+	alertEvaluator.Start(evalCtx)
+	defer func() {
+		evalCancel()
+		alertEvaluator.Stop()
+	}()
+
 	httpServer := &http.Server{
 		Addr: cfg.Addr,
 		Handler: server.NewHandlerWithDeps(cfg, web.DistFS, logger, server.Dependencies{
-			VictoriaLogs: vlClient,
-			Store:        st,
+			VictoriaLogs:   vlClient,
+			Store:          st,
+			AlertEvaluator: alertEvaluator,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

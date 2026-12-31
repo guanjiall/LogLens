@@ -11,6 +11,7 @@ import {
   setUnauthorizedHandler,
 } from './api/client.ts';
 import { AdminManagementDrawer, type AdminTab } from './components/AdminManagementDrawer.tsx';
+import { AlertRulesDrawer } from './components/AlertRulesDrawer.tsx';
 import { ChangePasswordModal } from './components/ChangePasswordModal.tsx';
 import { FilterBar } from './components/FilterBar.tsx';
 import { IngestionHealthDrawer } from './components/IngestionHealthDrawer.tsx';
@@ -145,10 +146,11 @@ export default function App() {
   // 当前正在右侧抽屉查看的日志记录（支持从主表格或链路日志标签页无缝切换）
   const [selectedLog, setSelectedLog] = useState<LogItem | null>(null);
 
-  // 管理员控制台抽屉（用户管理/在线会话/审计日志）、采集健康抽屉与个人修改密码弹窗开关状态
+  // 管理员控制台抽屉（用户管理/在线会话/审计日志）、采集健康抽屉、告警规则抽屉与个人修改密码弹窗开关状态
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [adminDrawerTab, setAdminDrawerTab] = useState<AdminTab>('users');
   const [ingestionHealthOpen, setIngestionHealthOpen] = useState(false);
+  const [alertRulesOpen, setAlertRulesOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   // 记录加载更多请求的取消控制器
@@ -232,6 +234,7 @@ export default function App() {
       setSelectedLog(null);
       setAdminDrawerOpen(false);
       setIngestionHealthOpen(false);
+      setAlertRulesOpen(false);
       setChangePasswordOpen(false);
       setSaveQueryModalOpen(false);
       setSavedQueriesDrawerOpen(false);
@@ -711,8 +714,10 @@ export default function App() {
         user={auth.user}
         loggingOut={loggingOut}
         ingestionHealthOpen={ingestionHealthOpen}
+        alertRulesOpen={alertRulesOpen}
         onRefreshHealth={() => loadHealth()}
         onOpenIngestionHealth={() => setIngestionHealthOpen((prev) => !prev)}
+        onOpenAlertRules={() => setAlertRulesOpen((prev) => !prev)}
         onOpenAdminPanel={() => {
           if (auth.user?.role === 'admin') {
             setAdminDrawerTab('users');
@@ -823,6 +828,16 @@ export default function App() {
         availableEnvs={(facets?.environments ?? []).map((e) => e.value)}
         onClose={() => setIngestionHealthOpen(false)}
         onDrilldownService={handleDrilldownServiceHealth}
+      />
+
+      <AlertRulesDrawer
+        open={alertRulesOpen}
+        currentUser={auth.user}
+        initialEnv={filter.env}
+        initialService={filter.service}
+        availableServices={(facets?.services ?? []).map((s) => s.value)}
+        availableEnvs={(facets?.environments ?? []).map((e) => e.value)}
+        onClose={() => setAlertRulesOpen(false)}
       />
 
       <ChangePasswordModal

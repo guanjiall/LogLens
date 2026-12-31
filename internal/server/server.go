@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guanjiall/LogLens/internal/alert"
 	"github.com/guanjiall/LogLens/internal/config"
 	"github.com/guanjiall/LogLens/internal/store"
 	"github.com/guanjiall/LogLens/internal/victorialogs"
@@ -27,6 +28,7 @@ type Dependencies struct {
 	DisableLoginDelay bool
 	ExportMaxRows     int
 	ExportMaxBytes    int
+	AlertEvaluator    *alert.Evaluator
 }
 
 type healthResponse struct {
@@ -100,6 +102,7 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 		loginFailDelay:    loginFailDelay,
 		exportMaxRows:     exportMaxRows,
 		exportMaxBytes:    exportMaxBytes,
+		alertEvaluator:    deps.AlertEvaluator,
 	}
 
 	// 健康检查处理器同时挂载在 /healthz（容器探针）与 /api/health（前端顶部状态栏）。
@@ -166,6 +169,16 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	mux.Handle("GET /api/saved-queries", requireViewerOrAdminRead(api.handleListSavedQueries))
 	mux.Handle("POST /api/saved-queries", requireViewerOrAdminWrite(api.handleCreateSavedQuery))
 	mux.Handle("DELETE /api/saved-queries/{id}", requireViewerOrAdminWrite(api.handleDeleteSavedQuery))
+
+	// 告警规则与告警历史接口（viewer/admin 只读，admin 具备增删改/启停/测试写权限并强制 CSRF 校验）
+	mux.Handle("GET /api/alerts/rules", requireViewerOrAdminRead(api.handleListAlertRules))
+	mux.Handle("POST /api/alerts/rules", requireAdminWrite(api.handleCreateAlertRule))
+	mux.Handle("PUT /api/alerts/rules/{id}", requireAdminWrite(api.handleUpdateAlertRule))
+	mux.Handle("PATCH /api/alerts/rules/{id}", requireAdminWrite(api.handleUpdateAlertRule))
+	mux.Handle("DELETE /api/alerts/rules/{id}", requireAdminWrite(api.handleDeleteAlertRule))
+	mux.Handle("POST /api/alerts/rules/{id}/toggle", requireAdminWrite(api.handleToggleAlertRule))
+	mux.Handle("POST /api/alerts/rules/{id}/test", requireAdminWrite(api.handleTestAlertRule))
+	mux.Handle("GET /api/alerts/history", requireViewerOrAdminRead(api.handleListAlertHistory))
 
 	// 管理员专属接口（强制认证 + admin 角色，写接口附加 CSRF 校验）
 	mux.Handle("GET /api/admin/users", requireAdminRead(api.handleAdminListUsers))

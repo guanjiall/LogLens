@@ -6,6 +6,11 @@ import type {
   AdminAuditLogsResponse,
   AdminSessionsResponse,
   AdminUsersResponse,
+  AlertHistoryQuery,
+  AlertHistoryResponse,
+  AlertRuleMutationRequest,
+  AlertRuleMutationResponse,
+  AlertRulesListResponse,
   AuthResponse,
   ChangePasswordRequest,
   ChangePasswordResponse,
@@ -15,6 +20,7 @@ import type {
   CreateUserResponse,
   DataQualityRequest,
   DataQualityResponse,
+  DeleteAlertRuleResponse,
   DeleteSavedQueryResponse,
   ExportLogsRequest,
   ExportLogsResult,
@@ -36,6 +42,8 @@ import type {
   SavedQueriesListResponse,
   SearchRequest,
   SearchResponse,
+  TestAlertRuleResponse,
+  ToggleAlertRuleRequest,
   UpdateUserStatusRequest,
   UpdateUserStatusResponse,
 } from '../types/api.ts';
@@ -165,7 +173,7 @@ function buildWriteHeaders(cookieSource?: string): Record<string, string> {
 
 // 发送带 JSON 响应的通用请求；写请求自动携带 X-CSRF-Token 双重提交令牌
 async function requestJSON<TRes>(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   payload?: unknown,
   signal?: AbortSignal,
@@ -517,4 +525,91 @@ export function deleteSavedQuery(
     undefined,
     signal,
   );
+}
+
+// 获取告警规则列表（GET /api/alerts/rules；viewer 与 admin 均可访问，viewer 仅返回脱敏后的 webhook_url）
+export function fetchAlertRules(signal?: AbortSignal): Promise<AlertRulesListResponse> {
+  return requestJSON<AlertRulesListResponse>('GET', '/api/alerts/rules', undefined, signal);
+}
+
+// 管理员新建告警规则（POST /api/alerts/rules）
+export function createAlertRule(
+  payload: AlertRuleMutationRequest,
+  signal?: AbortSignal,
+): Promise<AlertRuleMutationResponse> {
+  return requestJSON<AlertRuleMutationResponse>('POST', '/api/alerts/rules', payload, signal);
+}
+
+// 管理员更新告警规则（PUT /api/alerts/rules/{id}）
+export function updateAlertRule(
+  id: number,
+  payload: AlertRuleMutationRequest,
+  signal?: AbortSignal,
+): Promise<AlertRuleMutationResponse> {
+  return requestJSON<AlertRuleMutationResponse>('PUT', `/api/alerts/rules/${id}`, payload, signal);
+}
+
+// 管理员删除告警规则（DELETE /api/alerts/rules/{id}）
+export function deleteAlertRule(
+  id: number,
+  signal?: AbortSignal,
+): Promise<DeleteAlertRuleResponse> {
+  return requestJSON<DeleteAlertRuleResponse>(
+    'DELETE',
+    `/api/alerts/rules/${id}`,
+    undefined,
+    signal,
+  );
+}
+
+// 管理员切换告警规则启用状态（POST /api/alerts/rules/{id}/toggle）
+export function toggleAlertRule(
+  id: number,
+  payload: ToggleAlertRuleRequest,
+  signal?: AbortSignal,
+): Promise<AlertRuleMutationResponse> {
+  return requestJSON<AlertRuleMutationResponse>(
+    'POST',
+    `/api/alerts/rules/${id}/toggle`,
+    payload,
+    signal,
+  );
+}
+
+// 管理员发送告警规则测试 Webhook（POST /api/alerts/rules/{id}/test）
+export function testAlertRule(
+  id: number,
+  signal?: AbortSignal,
+): Promise<TestAlertRuleResponse> {
+  return requestJSON<TestAlertRuleResponse>('POST', `/api/alerts/rules/${id}/test`, {}, signal);
+}
+
+// 分页查询告警历史记录（GET /api/alerts/history；viewer 与 admin 均可访问）
+export function fetchAlertHistory(
+  query: AlertHistoryQuery = {},
+  signal?: AbortSignal,
+): Promise<AlertHistoryResponse> {
+  const params = new URLSearchParams();
+  if (typeof query.rule_id === 'number' && Number.isFinite(query.rule_id) && query.rule_id > 0) {
+    params.set('rule_id', String(Math.floor(query.rule_id)));
+  }
+  if (typeof query.page === 'number' && Number.isFinite(query.page) && query.page > 0) {
+    params.set('page', String(Math.floor(query.page)));
+  }
+  if (
+    typeof query.page_size === 'number' &&
+    Number.isFinite(query.page_size) &&
+    query.page_size > 0
+  ) {
+    params.set('page_size', String(Math.floor(query.page_size)));
+  }
+  if (typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0) {
+    params.set('limit', String(Math.floor(query.limit)));
+  }
+  if (typeof query.offset === 'number' && Number.isFinite(query.offset) && query.offset >= 0) {
+    params.set('offset', String(Math.floor(query.offset)));
+  }
+  const qs = params.toString();
+  const path = qs ? `/api/alerts/history?${qs}` : '/api/alerts/history';
+  return requestJSON<AlertHistoryResponse>('GET', path, undefined, signal);
 }
