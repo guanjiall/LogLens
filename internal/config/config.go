@@ -23,12 +23,14 @@ const (
 	DefaultCookieSecure         = "auto"
 	DefaultExportMaxRows        = 2000
 	DefaultExportMaxBytes       = 10 * 1024 * 1024
+	DefaultAlertEvalInterval    = time.Minute
 	MaxQueryTimeout             = 5 * time.Minute
 	MaxAllowedConcurrentQueries = 1024
 	MaxSessionTTL               = 30 * 24 * time.Hour
 	MaxAllowedExportRows        = 50000
 	MinAllowedExportBytes       = 256
 	MaxAllowedExportBytes       = 100 * 1024 * 1024
+	MaxAlertEvalInterval        = 24 * time.Hour
 )
 
 // Config 保存 LogLens 服务的运行时配置。
@@ -55,6 +57,8 @@ type Config struct {
 	ExportMaxRows int
 	// ExportMaxBytes 控制单次日志导出响应体的最大字节数上限。
 	ExportMaxBytes int
+	// AlertEvalInterval 控制后台告警规则周期评估间隔；设置为 0 表示关闭后台自动评估。
+	AlertEvalInterval time.Duration
 }
 
 // Load 从环境变量加载配置，并为未设置的项应用安全默认值。
@@ -89,6 +93,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	alertEvalInterval, err := envDurationOrDefault("LOGLENS_ALERT_EVAL_INTERVAL", DefaultAlertEvalInterval)
+	if err != nil {
+		return Config{}, err
+	}
+
 	adminPassword := ""
 	if rawPassword, ok := os.LookupEnv("LOGLENS_ADMIN_PASSWORD"); ok && strings.TrimSpace(rawPassword) != "" {
 		adminPassword = rawPassword
@@ -109,6 +118,7 @@ func Load() (Config, error) {
 		CookieSecure:         strings.ToLower(envOrDefault("LOGLENS_COOKIE_SECURE", DefaultCookieSecure)),
 		ExportMaxRows:        exportMaxRows,
 		ExportMaxBytes:       exportMaxBytes,
+		AlertEvalInterval:    alertEvalInterval,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -168,6 +178,10 @@ func (c Config) Validate() error {
 
 	if c.ExportMaxBytes != 0 && (c.ExportMaxBytes < MinAllowedExportBytes || c.ExportMaxBytes > MaxAllowedExportBytes) {
 		return fmt.Errorf("LOGLENS_EXPORT_MAX_BYTES must be between %d and %d, got %d", MinAllowedExportBytes, MaxAllowedExportBytes, c.ExportMaxBytes)
+	}
+
+	if c.AlertEvalInterval < 0 || c.AlertEvalInterval > MaxAlertEvalInterval {
+		return fmt.Errorf("LOGLENS_ALERT_EVAL_INTERVAL must be between 0s and %s, got %s", MaxAlertEvalInterval, c.AlertEvalInterval)
 	}
 
 	return nil

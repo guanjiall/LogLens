@@ -207,6 +207,51 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created
 	ON audit_logs(action, created_at DESC, id DESC);
 `,
 	},
+	{
+		version: 6,
+		name:    "alert_rules_and_events",
+		sql: `
+CREATE TABLE IF NOT EXISTS alert_rules (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	rule_type TEXT NOT NULL CHECK (rule_type IN ('error_count', 'error_rate', 'keyword')),
+	service TEXT NOT NULL DEFAULT '',
+	env TEXT NOT NULL DEFAULT '',
+	keyword TEXT NOT NULL DEFAULT '',
+	window_minutes INTEGER NOT NULL CHECK (window_minutes > 0),
+	threshold REAL NOT NULL CHECK (threshold >= 0),
+	cooldown_minutes INTEGER NOT NULL DEFAULT 0 CHECK (cooldown_minutes >= 0),
+	webhook_url TEXT NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	last_evaluated_at TEXT NOT NULL DEFAULT '',
+	last_triggered_at TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alert_rules_enabled
+	ON alert_rules(enabled, id ASC);
+
+CREATE TABLE IF NOT EXISTS alert_events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	rule_id INTEGER NOT NULL DEFAULT 0,
+	rule_name TEXT NOT NULL DEFAULT '',
+	rule_type TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL,
+	metric_value REAL NOT NULL DEFAULT 0,
+	threshold REAL NOT NULL DEFAULT 0,
+	summary TEXT NOT NULL DEFAULT '',
+	webhook_status_code INTEGER NOT NULL DEFAULT 0,
+	webhook_error TEXT NOT NULL DEFAULT '',
+	triggered_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alert_events_triggered_id
+	ON alert_events(triggered_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_events_rule_triggered
+	ON alert_events(rule_id, triggered_at DESC, id DESC);
+`,
+	},
 }
 
 // Open 初始化位于 dbPath 的 SQLite 数据库，配置安全 pragma 参数，

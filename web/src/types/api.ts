@@ -555,3 +555,107 @@ export interface DataQualityResponse {
   took_ms: number;
   time_range: TimeRangeMetadata;
 }
+
+// 告警规则类型枚举（ERROR 数量 / ERROR 率 / 关键词）
+export type AlertRuleType = 'error_count' | 'error_rate' | 'keyword';
+
+// 告警历史事件状态枚举（告警触发 / 测试发送 / 推送失败）
+export type AlertEventStatus = 'firing' | 'test' | 'webhook_failed';
+
+// 单条告警规则记录（GET /api/alerts/rules 返回项；viewer 角色下 webhook_url 已脱敏）
+export interface AlertRuleItem {
+  id: number;
+  name: string;
+  rule_type: AlertRuleType;
+  service: string;
+  env: string;
+  keyword: string;
+  window_minutes: number;
+  threshold: number;
+  cooldown_minutes: number;
+  webhook_url: string;
+  enabled: boolean;
+  last_evaluated_at?: string;
+  last_triggered_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// GET /api/alerts/rules 响应体
+export interface AlertRulesListResponse {
+  items: AlertRuleItem[];
+}
+
+// POST /api/alerts/rules 与 PUT /api/alerts/rules/{id} 请求体
+export interface AlertRuleMutationRequest {
+  name: string;
+  rule_type: AlertRuleType;
+  service: string;
+  env: string;
+  keyword: string;
+  window_minutes: number;
+  threshold: number;
+  cooldown_minutes: number;
+  webhook_url: string;
+  enabled: boolean;
+}
+
+// 创建、更新、启停切换告警规则响应体
+export interface AlertRuleMutationResponse {
+  item: AlertRuleItem;
+}
+
+// POST /api/alerts/rules/{id}/toggle 请求体
+export interface ToggleAlertRuleRequest {
+  enabled?: boolean;
+}
+
+// DELETE /api/alerts/rules/{id} 响应体
+export interface DeleteAlertRuleResponse {
+  status: string;
+  deleted_id: number;
+}
+
+// 单条告警触发或测试发送历史事件
+export interface AlertEventItem {
+  id: number;
+  rule_id: number;
+  rule_name: string;
+  rule_type: AlertRuleType | string;
+  status: AlertEventStatus | string;
+  metric_value: number;
+  threshold: number;
+  summary: string;
+  webhook_status_code: number;
+  webhook_error?: string;
+  triggered_at: string;
+}
+
+// POST /api/alerts/rules/{id}/test 响应体
+export interface TestAlertRuleResponse {
+  delivered: boolean;
+  status_code: number;
+  error?: string;
+  event: AlertEventItem;
+}
+
+// GET /api/alerts/history 查询参数
+export interface AlertHistoryQuery {
+  rule_id?: number;
+  page?: number;
+  page_size?: number;
+  limit?: number;
+  offset?: number;
+}
+
+// GET /api/alerts/history 分页响应体
+export interface AlertHistoryResponse {
+  items: AlertEventItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  has_more: boolean;
+}

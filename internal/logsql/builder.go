@@ -566,6 +566,49 @@ func BuildDataQualityQuery(f Filter) (string, error) {
 	), nil
 }
 
+// BuildAlertErrorStatsQuery 构造用于评估 ERROR 数量与 ERROR 率告警规则的安全 LogsQL 统计查询。
+// 单次查询同时返回窗口内的总日志数（total）与 ERROR/FATAL 日志数（error_count），
+// 并严格按规范字段 service.name 与 deployment.environment.name 进行转义过滤。
+func BuildAlertErrorStatsQuery(start, end time.Time, service, env string) (string, error) {
+	nf, err := NormalizeAndValidate(Filter{
+		Start:   start,
+		End:     end,
+		Service: service,
+		Env:     env,
+	}, end)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(
+		`%s | stats count() as total, count() if (%s:in("ERROR", "FATAL")) as error_count`,
+		buildFilterExpr(nf),
+		FieldSeverity,
+	), nil
+}
+
+// BuildAlertKeywordCountQuery 构造用于评估关键词命中告警规则的安全 LogsQL 计数查询。
+// 关键词将通过 QuoteString 严格转义（安全支持中文、引号、反斜杠与管道符，防止 LogsQL 注入）。
+func BuildAlertKeywordCountQuery(start, end time.Time, service, env, keyword string) (string, error) {
+	trimmedKeyword := strings.TrimSpace(keyword)
+	if trimmedKeyword == "" {
+		return "", &ValidationError{
+			Field:   "keyword",
+			Message: "keyword is required for keyword alert rule",
+		}
+	}
+	nf, err := NormalizeAndValidate(Filter{
+		Start:   start,
+		End:     end,
+		Service: service,
+		Env:     env,
+		Keyword: trimmedKeyword,
+	}, end)
+	if err != nil {
+		return "", err
+	}
+	return buildFilterExpr(nf) + " | stats count() as total", nil
+}
+
 func buildFilterExpr(f Filter) string {
 	parts := make([]string, 0, 10)
 

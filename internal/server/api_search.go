@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guanjiall/LogLens/internal/alert"
 	"github.com/guanjiall/LogLens/internal/logsql"
 	"github.com/guanjiall/LogLens/internal/store"
 	"github.com/guanjiall/LogLens/internal/victorialogs"
@@ -93,6 +94,7 @@ type apiHandler struct {
 	loginFailDelay    time.Duration
 	exportMaxRows     int
 	exportMaxBytes    int
+	alertEvaluator    *alert.Evaluator
 }
 
 func (a *apiHandler) now() time.Time {
