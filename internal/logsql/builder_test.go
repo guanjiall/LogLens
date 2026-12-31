@@ -419,3 +419,59 @@ func TestBuildSearchQuery_OrderAndTraceID(t *testing.T) {
 		t.Errorf("expected validation error for invalid order parameter")
 	}
 }
+
+func TestBuildDisplayQueryAndExportQuery(t *testing.T) {
+	start := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	f := Filter{
+		Start:           start,
+		End:             end,
+		Env:             "prod",
+		Service:         "order-service",
+		Controller:      "OrderController",
+		ControllerClass: "com.demo.order.controller.OrderController",
+		Method:          "createOrder",
+		Level:           "ERROR",
+		Keyword:         `订单创建失败 "timeout" | drop`,
+		Order:           "desc",
+	}
+
+	displayQ, err := BuildDisplayQuery(f)
+	if err != nil {
+		t.Fatalf("BuildDisplayQuery() unexpected error: %v", err)
+	}
+	for _, want := range []string{
+		`deployment.environment.name:="prod"`,
+		`service.name:="order-service"`,
+		`app.controller:="OrderController"`,
+		`app.controller_class:="com.demo.order.controller.OrderController"`,
+		`app.handler_method:="createOrder"`,
+		`severity_text:="ERROR"`,
+		`_msg:"订单创建失败 \"timeout\" | drop"`,
+		`| sort by (_time desc)`,
+	} {
+		if !strings.Contains(displayQ, want) {
+			t.Errorf("BuildDisplayQuery() = %q, missing %q", displayQ, want)
+		}
+	}
+	if strings.Contains(displayQ, "| limit") || strings.Contains(displayQ, "| offset") {
+		t.Errorf("BuildDisplayQuery() should not include pagination limit/offset, got %q", displayQ)
+	}
+
+	exportQ, err := BuildExportQuery(f, 2001)
+	if err != nil {
+		t.Fatalf("BuildExportQuery() unexpected error: %v", err)
+	}
+	if !strings.Contains(exportQ, "| limit 2001") {
+		t.Errorf("BuildExportQuery() = %q, expected | limit 2001", exportQ)
+	}
+	if strings.Contains(exportQ, "| offset") {
+		t.Errorf("BuildExportQuery() should not include offset, got %q", exportQ)
+	}
+
+	if _, err := BuildExportQuery(f, 0); err == nil {
+		t.Errorf("BuildExportQuery(0) expected validation error, got nil")
+	}
+}
+

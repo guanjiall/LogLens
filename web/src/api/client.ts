@@ -12,12 +12,17 @@ import type {
   CreateUserRequest,
   CreateUserResponse,
   DeleteSavedQueryResponse,
+  ExportLogsRequest,
+  ExportLogsResult,
+  ExportTruncationReason,
   FacetsRequest,
   FacetsResponse,
   HealthResponse,
   HistogramRequest,
   HistogramResponse,
   LoginRequest,
+  LogsQLRequest,
+  LogsQLResponse,
   MethodRankingRequest,
   MethodRankingResponse,
   ResetPasswordRequest,
@@ -95,6 +100,8 @@ export function formatUserFriendlyError(status: number, code: string, detail: st
       return `目标资源不存在${suffix}`;
     case 409:
       return `操作冲突${suffix}`;
+    case 413:
+      return detail || '导出结果超过大小上限，请缩小时间范围或补充筛选条件后重试';
     case 429:
       return code === 'rate_limited'
         ? detail || '登录尝试过于频繁，请稍后再试'
@@ -275,6 +282,80 @@ export function fetchLogs(
   signal?: AbortSignal,
 ): Promise<SearchResponse> {
   return postJSON<SearchRequest, SearchResponse>('/api/search', payload, signal);
+}
+
+// 获取由后端安全构造器生成的标准 LogsQL 查询语句（POST /api/search/logsql）
+export function fetchSafeLogsQL(
+  payload: LogsQLRequest,
+  signal?: AbortSignal,
+): Promise<LogsQLResponse> {
+  return postJSON<LogsQLRequest, LogsQLResponse>('/api/search/logsql', payload, signal);
+}
+
+// 导出当前筛选条件对应的脱敏日志（POST /api/search/export），自动携带 CSRF 令牌并解析截断响应头
+export async function exportLogs(
+  payload: ExportLogsRequest,
+  signal?: AbortSignal,
+): Promise<ExportLogsResult> {
+  const headers = buildWriteHeaders();
+  headers.Accept = payload.format === 'csv' ? 'text/csv, application/json' : 'application/json';
+
+  const res = await fetch('/api/search/export', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!res.ok) {
+    return parseErrorResponse(res, true);
+  }
+
+  const blob = await res.blob();
+  const contentDisposition = res.headers.get('Content-Disposition');
+  const parsedFilename = extractFilenameFromHeader(contentDisposition, payload.format);
+  const rowCount = parseNonNegativeHeaderInt(res.headers.get('X-LogLens-Export-Row-Count'));
+  const exportLimit = parseNonNegativeHeaderInt(res.headers.get('X-LogLens-Export-Limit'));
+  const maxBytes = parseNonNegativeHeaderInt(res.headers.get('X-LogLens-Export-Max-Bytes'));
+  const truncated = (res.headers.get('X-LogLens-Truncated') || '').toLowerCase() === 'true';
+  const rawReason = (res.headers.get('X-LogLens-Truncation-Reason') || '').trim();
+  const truncationReason: ExportTruncationReason =
+    rawReason === 'row_limit' || rawReason === 'byte_limit' || rawReason === 'row_and_byte_limit'
+      ? rawReason
+      : '';
+
+  return {
+    blob,
+    filename: parsedFilename,
+    format: payload.format,
+    rowCount,
+    exportLimit,
+    maxBytes,
+    truncated,
+    truncationReason,
+  };
+}
+
+function parseNonNegativeHeaderInt(raw: string | null): number {
+  if (!raw) {
+    return 0;
+  }
+  const n = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function extractFilenameFromHeader(header: string | null, format: ExportLogsRequest['format']): string {
+  if (header) {
+    const match = /filename="?([^";\r\n]+)"?/i.exec(header);
+    if (match?.[1]) {
+      return match[1].trim();
+    }
+  }
+  const now = new Date();
+  const pad = (v: number) => String(v).padStart(2, '0');
+  const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
+  return `loglens-export-${stamp}.${format}`;
 }
 
 // 修改当前登录用户密码（POST /api/auth/change-password）

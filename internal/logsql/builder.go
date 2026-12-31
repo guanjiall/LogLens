@@ -413,6 +413,37 @@ func BuildSearchQueryWithLimit(f Filter, fetchLimit int) (string, error) {
 	return buildSearchExpr(nf, fetchLimit), nil
 }
 
+// BuildDisplayQuery 构造面向用户复制展示的安全 LogsQL 查询语句（包含过滤条件与排序，不含内部分页 limit/offset）。
+func BuildDisplayQuery(f Filter) (string, error) {
+	nf, err := NormalizeAndValidate(f, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	order := SortOrderDesc
+	if nf.Order == SortOrderAsc {
+		order = SortOrderAsc
+	}
+	return fmt.Sprintf("%s | sort by (_time %s)", buildFilterExpr(nf), order), nil
+}
+
+// BuildExportQuery 构造用于日志导出的安全 LogsQL 查询语句，使用显式导出行数上限（允许超过常规分页 MaxLimit）。
+func BuildExportQuery(f Filter, maxRows int) (string, error) {
+	if maxRows <= 0 {
+		return "", &ValidationError{
+			Field:   "limit",
+			Message: "export limit must be > 0",
+		}
+	}
+	// 导出始终从第 0 条匹配记录开始，避免受分页 offset 限制。
+	f.Offset = 0
+	f.Limit = DefaultLimit
+	nf, err := NormalizeAndValidate(f, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	return buildSearchExpr(nf, maxRows), nil
+}
+
 // BuildCountQuery 构造用于返回匹配日志总条数的 LogsQL 统计查询。
 func BuildCountQuery(f Filter) (string, error) {
 	nf, err := NormalizeAndValidate(f, time.Now().UTC())

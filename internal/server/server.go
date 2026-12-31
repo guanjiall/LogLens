@@ -25,6 +25,8 @@ type Dependencies struct {
 	LoginMaxFailures  int
 	LoginWindow       time.Duration
 	DisableLoginDelay bool
+	ExportMaxRows     int
+	ExportMaxBytes    int
 }
 
 type healthResponse struct {
@@ -71,6 +73,20 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	if deps.DisableLoginDelay {
 		loginFailDelay = 0
 	}
+	exportMaxRows := cfg.ExportMaxRows
+	if deps.ExportMaxRows > 0 {
+		exportMaxRows = deps.ExportMaxRows
+	}
+	if exportMaxRows <= 0 {
+		exportMaxRows = config.DefaultExportMaxRows
+	}
+	exportMaxBytes := cfg.ExportMaxBytes
+	if deps.ExportMaxBytes > 0 {
+		exportMaxBytes = deps.ExportMaxBytes
+	}
+	if exportMaxBytes <= 0 {
+		exportMaxBytes = config.DefaultExportMaxBytes
+	}
 
 	api := &apiHandler{
 		vl:                vlClient,
@@ -82,6 +98,8 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 		cookieSecure:      cookieSecure,
 		loginLimiter:      newLoginRateLimiter(deps.LoginMaxFailures, deps.LoginWindow),
 		loginFailDelay:    loginFailDelay,
+		exportMaxRows:     exportMaxRows,
+		exportMaxBytes:    exportMaxBytes,
 	}
 
 	// 健康检查处理器同时挂载在 /healthz（容器探针）与 /api/health（前端顶部状态栏）。
@@ -135,8 +153,10 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	mux.Handle("GET /api/auth/me", api.authMiddleware(http.HandlerFunc(api.handleMe)))
 	mux.Handle("POST /api/auth/change-password", requireAuthWrite(api.handleChangePassword))
 
-	// 日志查询与分析接口（强制认证 + viewer/admin 角色 + CSRF 校验）
+	// 日志查询、导出与分析接口（强制认证 + viewer/admin 角色 + CSRF 校验）
 	mux.Handle("POST /api/search", requireViewerOrAdminWrite(api.handleSearch))
+	mux.Handle("POST /api/search/logsql", requireViewerOrAdminWrite(api.handleSearchLogsQL))
+	mux.Handle("POST /api/search/export", requireViewerOrAdminWrite(api.handleSearchExport))
 	mux.Handle("POST /api/search/facets", requireViewerOrAdminWrite(api.handleSearchFacets))
 	mux.Handle("POST /api/search/histogram", requireViewerOrAdminWrite(api.handleSearchHistogram))
 	mux.Handle("POST /api/methods/ranking", requireViewerOrAdminWrite(api.handleMethodRanking))

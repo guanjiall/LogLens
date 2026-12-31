@@ -55,6 +55,7 @@ type SearchResponse struct {
 	Offset    int               `json:"offset"`
 	TookMS    int64             `json:"took_ms"`
 	TimeRange TimeRangeMetadata `json:"time_range"`
+	LogsQL    string            `json:"logsql,omitempty"`
 }
 
 // FacetsRequest 定义 POST /api/search/facets 接口接收的 JSON 请求体。
@@ -90,6 +91,8 @@ type apiHandler struct {
 	cookieSecure      string
 	loginLimiter      *loginRateLimiter
 	loginFailDelay    time.Duration
+	exportMaxRows     int
+	exportMaxBytes    int
 }
 
 func (a *apiHandler) now() time.Time {
@@ -197,6 +200,7 @@ func (a *apiHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tookMS := time.Since(startedAt).Milliseconds()
+	displayLogsQL, _ := logsql.BuildDisplayQuery(filter)
 	a.recordSearchAudit(r.Context(), actor, role, filterSummary, http.StatusOK, len(items), time.Since(startedAt), "")
 
 	writeJSON(w, http.StatusOK, SearchResponse{
@@ -210,6 +214,7 @@ func (a *apiHandler) handleSearch(w http.ResponseWriter, r *http.Request) {
 			Start: filter.Start.UTC().Format(time.RFC3339Nano),
 			End:   filter.End.UTC().Format(time.RFC3339Nano),
 		},
+		LogsQL: displayLogsQL,
 	})
 }
 

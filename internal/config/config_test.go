@@ -282,3 +282,47 @@ func TestLoadAuthConfigAndValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadExportLimitConfig(t *testing.T) {
+	t.Run("defaults and valid overrides", func(t *testing.T) {
+		t.Setenv("LOGLENS_EXPORT_MAX_ROWS", "")
+		t.Setenv("LOGLENS_EXPORT_MAX_BYTES", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() defaults unexpected error: %v", err)
+		}
+		if cfg.ExportMaxRows != DefaultExportMaxRows {
+			t.Errorf("ExportMaxRows = %d, want %d", cfg.ExportMaxRows, DefaultExportMaxRows)
+		}
+		if cfg.ExportMaxBytes != DefaultExportMaxBytes {
+			t.Errorf("ExportMaxBytes = %d, want %d", cfg.ExportMaxBytes, DefaultExportMaxBytes)
+		}
+
+		t.Setenv("LOGLENS_EXPORT_MAX_ROWS", "5000")
+		t.Setenv("LOGLENS_EXPORT_MAX_BYTES", "5242880")
+		cfg, err = Load()
+		if err != nil {
+			t.Fatalf("Load() overrides unexpected error: %v", err)
+		}
+		if cfg.ExportMaxRows != 5000 {
+			t.Errorf("ExportMaxRows = %d, want 5000", cfg.ExportMaxRows)
+		}
+		if cfg.ExportMaxBytes != 5242880 {
+			t.Errorf("ExportMaxBytes = %d, want 5242880", cfg.ExportMaxBytes)
+		}
+	})
+
+	t.Run("rejects out-of-range export limits", func(t *testing.T) {
+		t.Setenv("LOGLENS_EXPORT_MAX_ROWS", "999999")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for excessive LOGLENS_EXPORT_MAX_ROWS")
+		}
+
+		t.Setenv("LOGLENS_EXPORT_MAX_ROWS", "2000")
+		t.Setenv("LOGLENS_EXPORT_MAX_BYTES", "100")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for too small LOGLENS_EXPORT_MAX_BYTES")
+		}
+	})
+}
+
