@@ -14,7 +14,7 @@ import { AdminManagementDrawer } from './components/AdminManagementDrawer.tsx';
 import { ChangePasswordModal } from './components/ChangePasswordModal.tsx';
 import { FilterBar } from './components/FilterBar.tsx';
 import { LogDetailDrawer } from './components/LogDetailDrawer.tsx';
-import { LogTable } from './components/LogTable.tsx';
+import { LogTable, type LogActionFeedback } from './components/LogTable.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
 import { MethodRankingPanel } from './components/MethodRankingPanel.tsx';
 import { MetricsAndHistogram } from './components/MetricsAndHistogram.tsx';
@@ -23,6 +23,7 @@ import { SavedQueriesDrawer } from './components/SavedQueriesDrawer.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import type {
   AuthUser,
+  ExportFormat,
   FacetsResponse,
   FilterState,
   HealthResponse,
@@ -57,6 +58,7 @@ import {
   reconcileFilterWithFacets,
 } from './utils/filters.ts';
 import { isSameLogRecord } from './utils/logDetail.ts';
+import { executeCopyLogsQL, executeLogExport } from './utils/exportLogs.ts';
 import {
   buildShareableFilterURL,
   buildShareableSearchParams,
@@ -130,6 +132,12 @@ export default function App() {
   const [logsLoadingMore, setLogsLoadingMore] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
 
+  // 日志导出（JSON/CSV）与复制安全 LogsQL 状态
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
+  const [copyingLogsQL, setCopyingLogsQL] = useState(false);
+  const [logActionFeedback, setLogActionFeedback] = useState<LogActionFeedback | null>(null);
+  const logFeedbackTimerRef = useRef<number | null>(null);
+
   // 当前正在右侧抽屉查看的日志记录（支持从主表格或链路日志标签页无缝切换）
   const [selectedLog, setSelectedLog] = useState<LogItem | null>(null);
 
@@ -187,11 +195,27 @@ export default function App() {
     }, 3200);
   }, []);
 
+  // 展示日志导出或复制 LogsQL 的反馈提示（告警与错误停留时间更长，便于用户阅读）
+  const showLogActionFeedback = useCallback((feedback: LogActionFeedback) => {
+    setLogActionFeedback(feedback);
+    if (logFeedbackTimerRef.current !== null) {
+      window.clearTimeout(logFeedbackTimerRef.current);
+    }
+    const timeoutMs = feedback.level === 'success' ? 4000 : 9000;
+    logFeedbackTimerRef.current = window.setTimeout(() => {
+      setLogActionFeedback(null);
+      logFeedbackTimerRef.current = null;
+    }, timeoutMs);
+  }, []);
+
   // 组件卸载时清理提示定时器
   useEffect(() => {
     return () => {
       if (savedNoticeTimerRef.current !== null) {
         window.clearTimeout(savedNoticeTimerRef.current);
+      }
+      if (logFeedbackTimerRef.current !== null) {
+        window.clearTimeout(logFeedbackTimerRef.current);
       }
     };
   }, []);
@@ -542,6 +566,51 @@ export default function App() {
     setRefreshTick((t) => t + 1);
   }, []);
 
+  // 导出当前筛选条件对应的脱敏 JSON / CSV 日志文件
+  const handleExportLogs = useCallback(
+    async (format: ExportFormat) => {
+      if (exportingFormat !== null) {
+        return;
+      }
+      setExportingFormat(format);
+      const outcome = await executeLogExport(filter, format, { keywordDraft });
+      setExportingFormat(null);
+      if (outcome.ok) {
+        showLogActionFeedback({
+          level: outcome.level,
+          message: outcome.message,
+        });
+      } else if (!outcome.unauthorized) {
+        showLogActionFeedback({
+          level: 'error',
+          message: `导出失败：${outcome.message}`,
+        });
+      }
+    },
+    [exportingFormat, filter, keywordDraft, showLogActionFeedback],
+  );
+
+  // 复制由后端安全构造器生成的当前筛选条件 LogsQL 查询语句
+  const handleCopyLogsQL = useCallback(async () => {
+    if (copyingLogsQL) {
+      return;
+    }
+    setCopyingLogsQL(true);
+    const outcome = await executeCopyLogsQL(filter, { keywordDraft });
+    setCopyingLogsQL(false);
+    if (outcome.ok) {
+      showLogActionFeedback({
+        level: 'success',
+        message: outcome.message,
+      });
+    } else if (!outcome.unauthorized) {
+      showLogActionFeedback({
+        level: 'error',
+        message: outcome.message,
+      });
+    }
+  }, [copyingLogsQL, filter, keywordDraft, showLogActionFeedback]);
+
   // 点击主日志列表行时打开右侧详情抽屉
   const handleSelectTableRow = useCallback(
     (index: number) => {
@@ -685,9 +754,15 @@ export default function App() {
           loadingMore={logsLoadingMore}
           error={logsError}
           selectedIndex={selectedRowIndex}
+          exportingFormat={exportingFormat}
+          copyingLogsQL={copyingLogsQL}
+          actionFeedback={logActionFeedback}
           onSelectRow={handleSelectTableRow}
           onLoadMore={handleLoadMore}
           onRetry={triggerRetry}
+          onExportLogs={(format) => void handleExportLogs(format)}
+          onCopyLogsQL={() => void handleCopyLogsQL()}
+          onDismissFeedback={() => setLogActionFeedback(null)}
         />
       </main>
 

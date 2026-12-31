@@ -21,9 +21,14 @@ const (
 	DefaultTrustProxyHeaders    = false
 	DefaultSessionTTL           = 24 * time.Hour
 	DefaultCookieSecure         = "auto"
+	DefaultExportMaxRows        = 2000
+	DefaultExportMaxBytes       = 10 * 1024 * 1024
 	MaxQueryTimeout             = 5 * time.Minute
 	MaxAllowedConcurrentQueries = 1024
 	MaxSessionTTL               = 30 * 24 * time.Hour
+	MaxAllowedExportRows        = 50000
+	MinAllowedExportBytes       = 256
+	MaxAllowedExportBytes       = 100 * 1024 * 1024
 )
 
 // Config 保存 LogLens 服务的运行时配置。
@@ -46,6 +51,10 @@ type Config struct {
 	SessionTTL time.Duration
 	// CookieSecure 控制会话 Cookie 的 Secure 属性策略：auto（按 HTTPS 自动开启）、true 或 false。
 	CookieSecure string
+	// ExportMaxRows 控制单次日志导出允许的最大行数上限。
+	ExportMaxRows int
+	// ExportMaxBytes 控制单次日志导出响应体的最大字节数上限。
+	ExportMaxBytes int
 }
 
 // Load 从环境变量加载配置，并为未设置的项应用安全默认值。
@@ -70,6 +79,16 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	exportMaxRows, err := envIntOrDefault("LOGLENS_EXPORT_MAX_ROWS", DefaultExportMaxRows)
+	if err != nil {
+		return Config{}, err
+	}
+
+	exportMaxBytes, err := envIntOrDefault("LOGLENS_EXPORT_MAX_BYTES", DefaultExportMaxBytes)
+	if err != nil {
+		return Config{}, err
+	}
+
 	adminPassword := ""
 	if rawPassword, ok := os.LookupEnv("LOGLENS_ADMIN_PASSWORD"); ok && strings.TrimSpace(rawPassword) != "" {
 		adminPassword = rawPassword
@@ -88,6 +107,8 @@ func Load() (Config, error) {
 		AdminPassword:        adminPassword,
 		SessionTTL:           sessionTTL,
 		CookieSecure:         strings.ToLower(envOrDefault("LOGLENS_COOKIE_SECURE", DefaultCookieSecure)),
+		ExportMaxRows:        exportMaxRows,
+		ExportMaxBytes:       exportMaxBytes,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -139,6 +160,14 @@ func (c Config) Validate() error {
 	case "", "auto", "true", "false":
 	default:
 		return fmt.Errorf("LOGLENS_COOKIE_SECURE must be one of auto, true, false; got %q", c.CookieSecure)
+	}
+
+	if c.ExportMaxRows != 0 && (c.ExportMaxRows < 1 || c.ExportMaxRows > MaxAllowedExportRows) {
+		return fmt.Errorf("LOGLENS_EXPORT_MAX_ROWS must be between 1 and %d, got %d", MaxAllowedExportRows, c.ExportMaxRows)
+	}
+
+	if c.ExportMaxBytes != 0 && (c.ExportMaxBytes < MinAllowedExportBytes || c.ExportMaxBytes > MaxAllowedExportBytes) {
+		return fmt.Errorf("LOGLENS_EXPORT_MAX_BYTES must be between %d and %d, got %d", MinAllowedExportBytes, MaxAllowedExportBytes, c.ExportMaxBytes)
 	}
 
 	return nil

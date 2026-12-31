@@ -314,6 +314,69 @@ export interface SearchResponse {
   offset: number;
   took_ms: number;
   time_range: TimeRangeMetadata;
+  logsql?: string;
+}
+
+// 支持的日志导出文件格式
+export type ExportFormat = 'json' | 'csv';
+
+// 导出结果截断原因
+export type ExportTruncationReason = '' | 'row_limit' | 'byte_limit' | 'row_and_byte_limit';
+
+// POST /api/search/export 请求体
+export interface ExportLogsRequest {
+  time_range?: string;
+  preset?: TimePreset;
+  start?: string;
+  end?: string;
+  env?: string;
+  service?: string;
+  controller?: string;
+  controller_class?: string;
+  method?: string;
+  level?: string;
+  keyword?: string;
+  trace_id?: string;
+  request_id?: string;
+  order?: SearchSortOrder;
+  format: ExportFormat;
+  limit?: number;
+}
+
+// POST /api/search/export 解析后的下载结果与截断元数据
+export interface ExportLogsResult {
+  blob: Blob;
+  filename: string;
+  format: ExportFormat;
+  rowCount: number;
+  exportLimit: number;
+  maxBytes: number;
+  truncated: boolean;
+  truncationReason: ExportTruncationReason;
+}
+
+// POST /api/search/logsql 请求体
+export interface LogsQLRequest {
+  time_range?: string;
+  preset?: TimePreset;
+  start?: string;
+  end?: string;
+  env?: string;
+  service?: string;
+  controller?: string;
+  controller_class?: string;
+  method?: string;
+  level?: string;
+  keyword?: string;
+  trace_id?: string;
+  request_id?: string;
+  order?: SearchSortOrder;
+}
+
+// POST /api/search/logsql 响应体
+export interface LogsQLResponse {
+  logsql: string;
+  time_range: TimeRangeMetadata;
 }
 
 // 支持的快捷时间预设及自定义模式

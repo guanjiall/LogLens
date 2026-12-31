@@ -1,12 +1,17 @@
-// 高密度日志列表组件（POST /api/search），支持加载更多分页、状态/耗时/trace_id 展示与行选中
+// 高密度日志列表组件（POST /api/search），支持加载更多分页、日志导出（JSON/CSV）、复制安全 LogsQL 与行选中
 
-import type { LogItem } from '../types/api.ts';
+import type { ExportFormat, LogItem } from '../types/api.ts';
 import {
   formatControllerMethod,
   formatLogTimestamp,
   getSeverityVariant,
   getStatusVariant,
 } from '../utils/filters.ts';
+
+export interface LogActionFeedback {
+  level: 'success' | 'warning' | 'error';
+  message: string;
+}
 
 interface LogTableProps {
   items: LogItem[];
@@ -17,9 +22,15 @@ interface LogTableProps {
   loadingMore: boolean;
   error: string | null;
   selectedIndex: number | null;
+  exportingFormat: ExportFormat | null;
+  copyingLogsQL: boolean;
+  actionFeedback: LogActionFeedback | null;
   onSelectRow: (index: number) => void;
   onLoadMore: () => void;
   onRetry: () => void;
+  onExportLogs: (format: ExportFormat) => void;
+  onCopyLogsQL: () => void;
+  onDismissFeedback: () => void;
 }
 
 export function LogTable({
@@ -31,13 +42,21 @@ export function LogTable({
   loadingMore,
   error,
   selectedIndex,
+  exportingFormat,
+  copyingLogsQL,
+  actionFeedback,
   onSelectRow,
   onLoadMore,
   onRetry,
+  onExportLogs,
+  onCopyLogsQL,
+  onDismissFeedback,
 }: LogTableProps) {
+  const exportBusy = exportingFormat !== null;
+
   return (
     <section className="panel-card log-table-panel" aria-label="日志明细列表">
-      <div className="panel-header">
+      <div className="panel-header log-table-header">
         <div className="panel-title-group">
           <h2 className="panel-title">日志明细</h2>
           <span className="panel-count-pill">
@@ -45,8 +64,56 @@ export function LogTable({
           </span>
           {tookMs !== null && <span className="panel-meta">耗时 {tookMs} ms</span>}
         </div>
-        <div className="panel-hint">点击日志行打开右侧详情抽屉（请求/响应、异常堆栈、链路日志与全部字段）</div>
+        <div className="log-table-header-right">
+          <div className="panel-hint">点击日志行打开右侧详情抽屉</div>
+          <div className="log-export-actions" role="toolbar" aria-label="日志导出与 LogsQL 操作">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={copyingLogsQL}
+              onClick={onCopyLogsQL}
+              title="复制由后端安全生成的当前筛选条件 LogsQL 查询语句"
+            >
+              {copyingLogsQL ? '复制中...' : '复制 LogsQL'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={exportBusy}
+              onClick={() => onExportLogs('json')}
+              title="导出当前筛选条件对应的脱敏 JSON 日志文件"
+            >
+              {exportingFormat === 'json' ? '导出中...' : '导出 JSON'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={exportBusy}
+              onClick={() => onExportLogs('csv')}
+              title="导出当前筛选条件对应的脱敏 CSV 日志文件（含公式注入防护）"
+            >
+              {exportingFormat === 'csv' ? '导出中...' : '导出 CSV'}
+            </button>
+          </div>
+        </div>
       </div>
+
+      {actionFeedback && (
+        <div
+          className={`log-action-feedback log-action-feedback-${actionFeedback.level}`}
+          role={actionFeedback.level === 'error' ? 'alert' : 'status'}
+        >
+          <span>{actionFeedback.message}</span>
+          <button
+            type="button"
+            className="log-action-feedback-close"
+            aria-label="关闭提示"
+            onClick={onDismissFeedback}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {error ? (
         <div className="inline-state inline-error">
