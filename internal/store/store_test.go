@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -159,5 +160,73 @@ func TestBootstrapAdminAndSessions(t *testing.T) {
 	sessAfter, _, err := st.GetSessionWithUser(ctx, "sha256-demo-hash")
 	if err != nil || sessAfter != nil {
 		t.Fatalf("expected nil session after delete, got sess=%+v err=%v", sessAfter, err)
+	}
+}
+
+func TestUserManagementAndSessionStoreOperations(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open(:memory:) error: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	u, err := st.CreateUser(ctx, "alice", "Alice", "$2a$10$syntheticHashOne", RoleViewer, true)
+	if err != nil {
+		t.Fatalf("CreateUser(alice): %v", err)
+	}
+
+	// 重复用户名应返回 ErrDuplicateUsername
+	if _, err := st.CreateUser(ctx, "alice", "Alice2", "$2a$10$syntheticHashTwo", RoleViewer, true); err == nil {
+		t.Fatalf("expected duplicate username error")
+	} else if !errors.Is(err, ErrDuplicateUsername) {
+		t.Fatalf("expected ErrDuplicateUsername, got %v", err)
+	}
+
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	if err := st.CreateSessionWithMeta(ctx, u.ID, "hash-active-1", "198.51.100.10", "DemoBrowser/1.0", now, now.Add(2*time.Hour)); err != nil {
+		t.Fatalf("CreateSessionWithMeta(1): %v", err)
+	}
+	if err := st.CreateSessionWithMeta(ctx, u.ID, "hash-active-2", "198.51.100.11", "DemoBrowser/2.0", now.Add(time.Minute), now.Add(2*time.Hour)); err != nil {
+		t.Fatalf("CreateSessionWithMeta(2): %v", err)
+	}
+	// 已过期会话不应出现在活跃列表中
+	if err := st.CreateSessionWithMeta(ctx, u.ID, "hash-expired", "198.51.100.12", "OldBrowser/1.0", now.Add(-3*time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatalf("CreateSessionWithMeta(expired): %v", err)
+	}
+
+	active, err := st.ListActiveSessions(ctx, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("ListActiveSessions: %v", err)
+	}
+	if len(active) != 2 {
+		t.Fatalf("len(active) = %d, want 2", len(active))
+	}
+	if active[0].IP != "198.51.100.11" || active[0].UserAgent != "DemoBrowser/2.0" {
+		t.Errorf("unexpected session metadata: %+v", active[0])
+	}
+
+	// 修改密码并保留当前会话（仅清理其他会话）
+	revokedOthers, err := st.UpdateUserPasswordByID(ctx, u.ID, "$2a$10$syntheticHashNew", false, "hash-active-2")
+	if err != nil {
+		t.Fatalf("UpdateUserPasswordByID(keep current): %v", err)
+	}
+	if revokedOthers != 2 { // hash-active-1 + hash-expired
+		t.Errorf("revokedOthers = %d, want 2", revokedOthers)
+	}
+	if sess, _, _ := st.GetSessionWithUser(ctx, "hash-active-2"); sess == nil {
+		t.Fatalf("expected kept session hash-active-2 to remain valid")
+	}
+
+	// 禁用用户应在同一事务内立即清理其全部会话
+	disabled, revokedOnDisable, err := st.SetUserEnabledByID(ctx, u.ID, false)
+	if err != nil {
+		t.Fatalf("SetUserEnabledByID(false): %v", err)
+	}
+	if disabled.Enabled || disabled.IsActive || revokedOnDisable != 1 {
+		t.Fatalf("unexpected disable result: user=%+v revoked=%d", disabled, revokedOnDisable)
+	}
+	if sess, _, _ := st.GetSessionWithUser(ctx, "hash-active-2"); sess != nil {
+		t.Fatalf("expected session to be revoked when user is disabled")
 	}
 }

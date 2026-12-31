@@ -11,13 +11,15 @@ export interface HealthResponse {
 // 用户角色类型
 export type AuthRole = 'admin' | 'viewer';
 
-// 当前已认证用户信息（GET /api/auth/me 与 POST /api/auth/login 返回）
+// 当前已认证用户信息（GET /api/auth/me、POST /api/auth/login 与 GET /api/admin/users 返回）
 export interface AuthUser {
   id: number;
   username: string;
   display_name: string;
   role: AuthRole;
   enabled: boolean;
+  created_at?: string;
+  updated_at?: string;
   last_login_at?: string;
 }
 
@@ -30,6 +32,94 @@ export interface LoginRequest {
 // POST /api/auth/login 与 GET /api/auth/me 响应体
 export interface AuthResponse {
   user: AuthUser;
+}
+
+// GET /api/admin/users 响应体
+export interface AdminUsersResponse {
+  users: AuthUser[];
+}
+
+// POST /api/admin/users 请求体
+export interface CreateUserRequest {
+  username: string;
+  display_name?: string;
+  password: string;
+  role: AuthRole;
+  enabled?: boolean;
+}
+
+// POST /api/admin/users 响应体
+export interface CreateUserResponse {
+  user: AuthUser;
+}
+
+// PATCH /api/admin/users/{id}/status 请求体
+export interface UpdateUserStatusRequest {
+  enabled: boolean;
+}
+
+// PATCH /api/admin/users/{id}/status 响应体
+export interface UpdateUserStatusResponse {
+  user: AuthUser;
+  revoked_sessions: number;
+}
+
+// POST /api/admin/users/{id}/reset-password 请求体
+export interface ResetPasswordRequest {
+  new_password: string;
+}
+
+// POST /api/admin/users/{id}/reset-password 响应体
+export interface ResetPasswordResponse {
+  status: string;
+  user: AuthUser;
+  revoked_sessions: number;
+}
+
+// POST /api/auth/change-password 请求体
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
+// POST /api/auth/change-password 响应体
+export interface ChangePasswordResponse {
+  status: string;
+  revoked_other_sessions?: number;
+}
+
+// 在线会话摘要（GET /api/admin/sessions 返回项，绝不包含 token_hash 或明文令牌）
+export interface AdminSessionItem {
+  id: number;
+  session_prefix: string;
+  user_id: number;
+  username: string;
+  display_name: string;
+  role: AuthRole;
+  ip?: string;
+  user_agent?: string;
+  created_at: string;
+  expires_at: string;
+  is_current: boolean;
+}
+
+// GET /api/admin/sessions 响应体
+export interface AdminSessionsResponse {
+  sessions: AdminSessionItem[];
+}
+
+// DELETE /api/admin/sessions/{id} 响应体
+export interface RevokeSessionResponse {
+  status: string;
+  revoked_session_id: number;
+  revoked_current: boolean;
+}
+
+// DELETE /api/admin/users/{id}/sessions 响应体
+export interface RevokeUserSessionsResponse {
+  status: string;
+  revoked_sessions: number;
+  revoked_current: boolean;
 }
 
 // 后端标准错误响应结构

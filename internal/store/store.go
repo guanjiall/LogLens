@@ -21,6 +21,9 @@ const (
 	DefaultLocalAdmin  = "local-admin"
 )
 
+// ErrDuplicateUsername 表示创建用户时用户名已存在冲突。
+var ErrDuplicateUsername = errors.New("username already exists")
+
 // User 表示 SQLite 中的本地 LogLens 用户/操作者记录。
 type User struct {
 	ID           int64      `json:"id"`
@@ -40,8 +43,24 @@ type Session struct {
 	ID        int64     `json:"id"`
 	UserID    int64     `json:"user_id"`
 	TokenHash string    `json:"-"`
+	IP        string    `json:"ip,omitempty"`
+	UserAgent string    `json:"user_agent,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// ActiveSession 表示联表查询得到的活跃会话及其关联用户摘要（绝不序列化 TokenHash）。
+type ActiveSession struct {
+	ID          int64     `json:"id"`
+	UserID      int64     `json:"user_id"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name"`
+	Role        string    `json:"role"`
+	TokenHash   string    `json:"-"`
+	IP          string    `json:"ip,omitempty"`
+	UserAgent   string    `json:"user_agent,omitempty"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // AuditLogEntry 表示写入 SQLite 的可审计操作记录（例如日志检索）。
@@ -141,6 +160,14 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+`,
+	},
+	{
+		version: 3,
+		name:    "sessions_client_metadata",
+		sql: `
+ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
 `,
 	},
 }
@@ -335,6 +362,9 @@ INSERT INTO users (
 		username, displayName, passwordHash, role, enabledInt, enabledInt, now, now,
 	)
 	if err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, fmt.Errorf("create user %q: %w", username, ErrDuplicateUsername)
+		}
 		return nil, fmt.Errorf("create user %q: %w", username, err)
 	}
 	id, err := res.LastInsertId()
@@ -422,6 +452,120 @@ UPDATE users SET enabled = ?, is_active = ?, updated_at = ? WHERE username = ?`,
 	return nil
 }
 
+// SetUserEnabledByID 按用户 ID 启用或禁用账号（同步 enabled 与 is_active）；
+// 当禁用账号时在同一事务中立即销毁该用户的全部活跃会话，并返回更新后的用户与清理的会话数。
+func (s *Store) SetUserEnabledByID(ctx context.Context, userID int64, enabled bool) (*User, int64, error) {
+	enabledInt := 0
+	if enabled {
+		enabledInt = 1
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, fmt.Errorf("begin update user enabled tx: %w", err)
+	}
+
+	res, err := tx.ExecContext(ctx, `
+UPDATE users SET enabled = ?, is_active = ?, updated_at = ? WHERE id = ?`,
+		enabledInt, enabledInt, now, userID,
+	)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, 0, fmt.Errorf("update user %d enabled state: %w", userID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, 0, fmt.Errorf("check updated user rows: %w", err)
+	}
+	if affected == 0 {
+		_ = tx.Rollback()
+		return nil, 0, sql.ErrNoRows
+	}
+
+	var revokedSessions int64
+	if !enabled {
+		delRes, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, 0, fmt.Errorf("revoke sessions for disabled user %d: %w", userID, err)
+		}
+		if n, rowsErr := delRes.RowsAffected(); rowsErr == nil {
+			revokedSessions = n
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, 0, fmt.Errorf("commit update user enabled tx: %w", err)
+	}
+
+	updatedUser, err := s.GetUserByID(ctx, userID)
+	if err != nil {
+		return nil, revokedSessions, err
+	}
+	return updatedUser, revokedSessions, nil
+}
+
+// UpdateUserPasswordByID 更新指定用户的密码哈希与 updated_at；
+// 当 revokeAllSessions 为 true 时会销毁该用户的全部会话；
+// 当 revokeAllSessions 为 false 且 keepTokenHash 非空时，会保留当前会话并清理该用户的其他会话。
+func (s *Store) UpdateUserPasswordByID(ctx context.Context, userID int64, passwordHash string, revokeAllSessions bool, keepTokenHash string) (int64, error) {
+	if strings.TrimSpace(passwordHash) == "" {
+		return 0, fmt.Errorf("password hash must not be empty")
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin update user password tx: %w", err)
+	}
+
+	res, err := tx.ExecContext(ctx, `
+UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`,
+		passwordHash, now, userID,
+	)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, fmt.Errorf("update password for user %d: %w", userID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, fmt.Errorf("check updated password rows: %w", err)
+	}
+	if affected == 0 {
+		_ = tx.Rollback()
+		return 0, sql.ErrNoRows
+	}
+
+	var revokedSessions int64
+	if revokeAllSessions {
+		delRes, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID)
+		if err != nil {
+			_ = tx.Rollback()
+			return 0, fmt.Errorf("revoke all sessions for user %d: %w", userID, err)
+		}
+		if n, rowsErr := delRes.RowsAffected(); rowsErr == nil {
+			revokedSessions = n
+		}
+	} else if strings.TrimSpace(keepTokenHash) != "" {
+		delRes, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, keepTokenHash)
+		if err != nil {
+			_ = tx.Rollback()
+			return 0, fmt.Errorf("revoke other sessions for user %d: %w", userID, err)
+		}
+		if n, rowsErr := delRes.RowsAffected(); rowsErr == nil {
+			revokedSessions = n
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit update user password tx: %w", err)
+	}
+	return revokedSessions, nil
+}
+
 // UpdateUserLastLogin 更新用户的最近登录时间与更新时间。
 func (s *Store) UpdateUserLastLogin(ctx context.Context, userID int64, at time.Time) error {
 	ts := at.UTC().Format(time.RFC3339Nano)
@@ -437,13 +581,20 @@ UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`,
 
 // CreateSession 在 SQLite 中创建新的登录会话（tokenHash 必须为哈希摘要，严禁存储明文 Token）。
 func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash string, createdAt, expiresAt time.Time) error {
+	return s.CreateSessionWithMeta(ctx, userID, tokenHash, "", "", createdAt, expiresAt)
+}
+
+// CreateSessionWithMeta 创建包含来源 IP 与 User-Agent 元数据的登录会话（仅存 Token 哈希）。
+func (s *Store) CreateSessionWithMeta(ctx context.Context, userID int64, tokenHash, ip, userAgent string, createdAt, expiresAt time.Time) error {
 	if strings.TrimSpace(tokenHash) == "" {
 		return fmt.Errorf("session token hash must not be empty")
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO sessions (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+INSERT INTO sessions (user_id, token_hash, ip, user_agent, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		userID,
 		tokenHash,
+		strings.TrimSpace(ip),
+		strings.TrimSpace(userAgent),
 		expiresAt.UTC().Format(time.RFC3339Nano),
 		createdAt.UTC().Format(time.RFC3339Nano),
 	)
@@ -466,12 +617,12 @@ func (s *Store) GetSessionWithUser(ctx context.Context, tokenHash string) (*Sess
 		lastLoginAt   string
 	)
 	err := s.db.QueryRowContext(ctx, `
-SELECT s.id, s.user_id, s.token_hash, s.expires_at, s.created_at,
+SELECT s.id, s.user_id, s.token_hash, s.ip, s.user_agent, s.expires_at, s.created_at,
        u.id, u.username, u.display_name, u.password_hash, u.role, u.enabled, u.created_at, u.updated_at, u.last_login_at
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = ?`, tokenHash).Scan(
-		&sess.ID, &sess.UserID, &sess.TokenHash, &sessExpiresAt, &sessCreatedAt,
+		&sess.ID, &sess.UserID, &sess.TokenHash, &sess.IP, &sess.UserAgent, &sessExpiresAt, &sessCreatedAt,
 		&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role, &enabledInt, &userCreatedAt, &userUpdatedAt, &lastLoginAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -492,6 +643,106 @@ WHERE s.token_hash = ?`, tokenHash).Scan(
 		}
 	}
 	return &sess, &u, nil
+}
+
+// ListActiveSessions 返回所有未过期的活跃会话（按创建时间倒序）。
+func (s *Store) ListActiveSessions(ctx context.Context, now time.Time) ([]ActiveSession, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT s.id, s.user_id, u.username, u.display_name, u.role, s.token_hash, s.ip, s.user_agent, s.expires_at, s.created_at
+FROM sessions s
+JOIN users u ON u.id = s.user_id
+ORDER BY s.created_at DESC, s.id DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list active sessions: %w", err)
+	}
+	defer rows.Close()
+
+	nowUTC := now.UTC()
+	items := make([]ActiveSession, 0)
+	for rows.Next() {
+		var (
+			item      ActiveSession
+			expiresAt string
+			createdAt string
+		)
+		if err := rows.Scan(
+			&item.ID, &item.UserID, &item.Username, &item.DisplayName, &item.Role,
+			&item.TokenHash, &item.IP, &item.UserAgent, &expiresAt, &createdAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan active session row: %w", err)
+		}
+		item.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expiresAt)
+		item.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
+		// 在 Go 侧精确比较 UTC 时间，避免 RFC3339Nano 变长纳秒字符串字典序误差
+		if !item.ExpiresAt.After(nowUTC) {
+			continue
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate active sessions: %w", err)
+	}
+	return items, nil
+}
+
+// GetSessionByID 按会话 ID 查询会话及其关联用户摘要。
+func (s *Store) GetSessionByID(ctx context.Context, sessionID int64) (*ActiveSession, error) {
+	var (
+		item      ActiveSession
+		expiresAt string
+		createdAt string
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT s.id, s.user_id, u.username, u.display_name, u.role, s.token_hash, s.ip, s.user_agent, s.expires_at, s.created_at
+FROM sessions s
+JOIN users u ON u.id = s.user_id
+WHERE s.id = ?`, sessionID).Scan(
+		&item.ID, &item.UserID, &item.Username, &item.DisplayName, &item.Role,
+		&item.TokenHash, &item.IP, &item.UserAgent, &expiresAt, &createdAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query session id %d: %w", sessionID, err)
+	}
+	item.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expiresAt)
+	item.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
+	return &item, nil
+}
+
+// DeleteSessionByID 按会话主键 ID 强制销毁单个会话，返回是否实际删除了记录。
+func (s *Store) DeleteSessionByID(ctx context.Context, sessionID int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("delete session id %d: %w", sessionID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("check deleted session rows: %w", err)
+	}
+	return affected > 0, nil
+}
+
+// DeleteSessionsByUserID 强制销毁指定用户的全部会话，返回删除条数。
+func (s *Store) DeleteSessionsByUserID(ctx context.Context, userID int64) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("delete sessions for user %d: %w", userID, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("check deleted user sessions rows: %w", err)
+	}
+	return affected, nil
+}
+
+func isUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "constraint failed: UNIQUE")
 }
 
 // DeleteSessionByTokenHash 按 Token 哈希删除指定会话（用于登出或过期清理）。

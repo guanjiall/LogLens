@@ -2,7 +2,13 @@
 
 import type {
   APIErrorPayload,
+  AdminSessionsResponse,
+  AdminUsersResponse,
   AuthResponse,
+  ChangePasswordRequest,
+  ChangePasswordResponse,
+  CreateUserRequest,
+  CreateUserResponse,
   FacetsRequest,
   FacetsResponse,
   HealthResponse,
@@ -11,8 +17,14 @@ import type {
   LoginRequest,
   MethodRankingRequest,
   MethodRankingResponse,
+  ResetPasswordRequest,
+  ResetPasswordResponse,
+  RevokeSessionResponse,
+  RevokeUserSessionsResponse,
   SearchRequest,
   SearchResponse,
+  UpdateUserStatusRequest,
+  UpdateUserStatusResponse,
 } from '../types/api.ts';
 
 const CSRF_COOKIE_NAME = 'loglens_csrf';
@@ -75,6 +87,10 @@ export function formatUserFriendlyError(status: number, code: string, detail: st
       return detail || '登录状态已失效，请重新登录';
     case 403:
       return `无权执行该操作${suffix}`;
+    case 404:
+      return `目标资源不存在${suffix}`;
+    case 409:
+      return `操作冲突${suffix}`;
     case 429:
       return code === 'rate_limited'
         ? detail || '登录尝试过于频繁，请稍后再试'
@@ -132,6 +148,36 @@ function buildWriteHeaders(cookieSource?: string): Record<string, string> {
   return headers;
 }
 
+// 发送带 JSON 响应的通用请求；写请求自动携带 X-CSRF-Token 双重提交令牌
+async function requestJSON<TRes>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  payload?: unknown,
+  signal?: AbortSignal,
+  triggerUnauthorized = true,
+): Promise<TRes> {
+  const isWrite = method !== 'GET';
+  const headers: Record<string, string> = isWrite
+    ? buildWriteHeaders()
+    : { Accept: 'application/json' };
+
+  const init: RequestInit = {
+    method,
+    credentials: 'same-origin',
+    headers,
+    signal,
+  };
+  if (isWrite && payload !== undefined) {
+    init.body = JSON.stringify(payload);
+  }
+
+  const res = await fetch(path, init);
+  if (!res.ok) {
+    return parseErrorResponse(res, triggerUnauthorized);
+  }
+  return (await res.json()) as TRes;
+}
+
 // 发送 JSON POST 请求到 LogLens 后端接口
 async function postJSON<TReq, TRes>(
   path: string,
@@ -139,18 +185,7 @@ async function postJSON<TReq, TRes>(
   signal?: AbortSignal,
   triggerUnauthorized = true,
 ): Promise<TRes> {
-  const res = await fetch(path, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: buildWriteHeaders(),
-    body: JSON.stringify(payload),
-    signal,
-  });
-
-  if (!res.ok) {
-    return parseErrorResponse(res, triggerUnauthorized);
-  }
-  return (await res.json()) as TRes;
+  return requestJSON<TRes>('POST', path, payload, signal, triggerUnauthorized);
 }
 
 // 查询后端健康状态与运行环境（GET /api/health，公开接口）
@@ -236,4 +271,84 @@ export function fetchLogs(
   signal?: AbortSignal,
 ): Promise<SearchResponse> {
   return postJSON<SearchRequest, SearchResponse>('/api/search', payload, signal);
+}
+
+// 修改当前登录用户密码（POST /api/auth/change-password）
+export function changeOwnPassword(
+  payload: ChangePasswordRequest,
+  signal?: AbortSignal,
+): Promise<ChangePasswordResponse> {
+  return requestJSON<ChangePasswordResponse>('POST', '/api/auth/change-password', payload, signal);
+}
+
+// 管理员获取用户列表（GET /api/admin/users）
+export function fetchAdminUsers(signal?: AbortSignal): Promise<AdminUsersResponse> {
+  return requestJSON<AdminUsersResponse>('GET', '/api/admin/users', undefined, signal);
+}
+
+// 管理员创建新用户（POST /api/admin/users）
+export function createAdminUser(
+  payload: CreateUserRequest,
+  signal?: AbortSignal,
+): Promise<CreateUserResponse> {
+  return requestJSON<CreateUserResponse>('POST', '/api/admin/users', payload, signal);
+}
+
+// 管理员启用或禁用用户（PATCH /api/admin/users/{id}/status）
+export function updateAdminUserStatus(
+  userId: number,
+  payload: UpdateUserStatusRequest,
+  signal?: AbortSignal,
+): Promise<UpdateUserStatusResponse> {
+  return requestJSON<UpdateUserStatusResponse>(
+    'PATCH',
+    `/api/admin/users/${userId}/status`,
+    payload,
+    signal,
+  );
+}
+
+// 管理员重置他人密码并使对方会话失效（POST /api/admin/users/{id}/reset-password）
+export function resetAdminUserPassword(
+  userId: number,
+  payload: ResetPasswordRequest,
+  signal?: AbortSignal,
+): Promise<ResetPasswordResponse> {
+  return requestJSON<ResetPasswordResponse>(
+    'POST',
+    `/api/admin/users/${userId}/reset-password`,
+    payload,
+    signal,
+  );
+}
+
+// 管理员获取所有在线会话列表（GET /api/admin/sessions）
+export function fetchAdminSessions(signal?: AbortSignal): Promise<AdminSessionsResponse> {
+  return requestJSON<AdminSessionsResponse>('GET', '/api/admin/sessions', undefined, signal);
+}
+
+// 管理员强制指定会话下线（DELETE /api/admin/sessions/{id}）
+export function revokeAdminSession(
+  sessionId: number,
+  signal?: AbortSignal,
+): Promise<RevokeSessionResponse> {
+  return requestJSON<RevokeSessionResponse>(
+    'DELETE',
+    `/api/admin/sessions/${sessionId}`,
+    undefined,
+    signal,
+  );
+}
+
+// 管理员强制指定用户的全部会话下线（DELETE /api/admin/users/{id}/sessions）
+export function revokeAdminUserSessions(
+  userId: number,
+  signal?: AbortSignal,
+): Promise<RevokeUserSessionsResponse> {
+  return requestJSON<RevokeUserSessionsResponse>(
+    'DELETE',
+    `/api/admin/users/${userId}/sessions`,
+    undefined,
+    signal,
+  );
 }
