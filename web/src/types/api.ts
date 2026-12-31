@@ -344,3 +344,49 @@ export interface FilterState {
   level: LogLevelFilter;
   keyword: string;
 }
+
+// 已保存查询与分享链接允许的白名单安全筛选字段（绝不包含任何敏感凭据）
+export interface SavedQueryFilters {
+  preset?: TimePreset;
+  start?: string;
+  end?: string;
+  service?: string;
+  env?: string;
+  controller?: string;
+  method?: string;
+  level?: LogLevelFilter;
+  keyword?: string;
+}
+
+// 单条已保存查询记录（GET /api/saved-queries 与 POST /api/saved-queries 返回）
+export interface SavedQueryItem {
+  id: number;
+  name: string;
+  description?: string;
+  filters: SavedQueryFilters;
+  created_at: string;
+  updated_at: string;
+}
+
+// GET /api/saved-queries 响应体
+export interface SavedQueriesListResponse {
+  items: SavedQueryItem[];
+}
+
+// POST /api/saved-queries 请求体
+export interface CreateSavedQueryRequest {
+  name: string;
+  description?: string;
+  filters: SavedQueryFilters;
+}
+
+// POST /api/saved-queries 响应体
+export interface CreateSavedQueryResponse {
+  item: SavedQueryItem;
+}
+
+// DELETE /api/saved-queries/{id} 响应体
+export interface DeleteSavedQueryResponse {
+  status: string;
+  deleted_id: number;
+}

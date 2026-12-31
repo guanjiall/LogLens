@@ -230,3 +230,79 @@ func TestUserManagementAndSessionStoreOperations(t *testing.T) {
 		t.Fatalf("expected session to be revoked when user is disabled")
 	}
 }
+
+func TestSavedQueriesCRUDAndUserIsolation(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open(:memory:) error: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	userA, err := st.CreateUser(ctx, "viewer-a", "Viewer A", "$2a$10$syntheticHashA", RoleViewer, true)
+	if err != nil {
+		t.Fatalf("CreateUser(viewer-a): %v", err)
+	}
+	userB, err := st.CreateUser(ctx, "viewer-b", "Viewer B", "$2a$10$syntheticHashB", RoleViewer, true)
+	if err != nil {
+		t.Fatalf("CreateUser(viewer-b): %v", err)
+	}
+
+	// 用户 A 创建两条已保存查询
+	q1, err := st.CreateSavedQuery(ctx, userA.ID, "生产订单错误", "排查订单服务 ERROR", `{"preset":"24h","service":"order-service","level":"ERROR"}`)
+	if err != nil {
+		t.Fatalf("CreateSavedQuery(q1): %v", err)
+	}
+	q2, err := st.CreateSavedQuery(ctx, userA.ID, "支付超时告警", "", `{"preset":"1h","service":"payment-service","keyword":"timeout"}`)
+	if err != nil {
+		t.Fatalf("CreateSavedQuery(q2): %v", err)
+	}
+
+	// 同一用户下重名必须返回 ErrDuplicateSavedQueryName
+	if _, err := st.CreateSavedQuery(ctx, userA.ID, "生产订单错误", "重复名称", `{"preset":"24h"}`); !errors.Is(err, ErrDuplicateSavedQueryName) {
+		t.Fatalf("expected ErrDuplicateSavedQueryName for same user, got %v", err)
+	}
+
+	// 不同用户可以使用相同的查询名称
+	qB, err := st.CreateSavedQuery(ctx, userB.ID, "生产订单错误", "用户 B 的同名查询", `{"preset":"6h","env":"staging"}`)
+	if err != nil {
+		t.Fatalf("CreateSavedQuery(userB same name): %v", err)
+	}
+
+	// 用户 A 仅能看到自己的两条记录，且按更新时间/创建时间倒序返回
+	listA, err := st.ListSavedQueriesByUser(ctx, userA.ID)
+	if err != nil {
+		t.Fatalf("ListSavedQueriesByUser(A): %v", err)
+	}
+	if len(listA) != 2 || listA[0].ID != q2.ID || listA[1].ID != q1.ID {
+		t.Fatalf("unexpected listA = %+v", listA)
+	}
+
+	// 用户 B 仅能看到自己的 1 条记录，无法读取或删除用户 A 的记录
+	listB, err := st.ListSavedQueriesByUser(ctx, userB.ID)
+	if err != nil {
+		t.Fatalf("ListSavedQueriesByUser(B): %v", err)
+	}
+	if len(listB) != 1 || listB[0].ID != qB.ID {
+		t.Fatalf("unexpected listB = %+v", listB)
+	}
+	if got, err := st.GetSavedQueryByIDForUser(ctx, q1.ID, userB.ID); err != nil || got != nil {
+		t.Fatalf("user B should not see user A query: got=%+v err=%v", got, err)
+	}
+	if _, err := st.DeleteSavedQueryForUser(ctx, q1.ID, userB.ID); err == nil {
+		t.Fatalf("user B should not delete user A query")
+	}
+
+	// 用户 A 可以正常删除自己的记录
+	deleted, err := st.DeleteSavedQueryForUser(ctx, q1.ID, userA.ID)
+	if err != nil || deleted == nil || deleted.ID != q1.ID {
+		t.Fatalf("DeleteSavedQueryForUser(q1, A) = (%+v, %v), want deleted q1", deleted, err)
+	}
+	listAAfter, err := st.ListSavedQueriesByUser(ctx, userA.ID)
+	if err != nil {
+		t.Fatalf("ListSavedQueriesByUser(A after delete): %v", err)
+	}
+	if len(listAAfter) != 1 || listAAfter[0].ID != q2.ID {
+		t.Fatalf("unexpected listAAfter = %+v", listAAfter)
+	}
+}

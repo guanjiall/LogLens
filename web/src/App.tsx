@@ -18,6 +18,8 @@ import { LogTable } from './components/LogTable.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
 import { MethodRankingPanel } from './components/MethodRankingPanel.tsx';
 import { MetricsAndHistogram } from './components/MetricsAndHistogram.tsx';
+import { SaveQueryModal } from './components/SaveQueryModal.tsx';
+import { SavedQueriesDrawer } from './components/SavedQueriesDrawer.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import type {
   AuthUser,
@@ -30,6 +32,7 @@ import type {
   MethodRankingItem,
   MethodRankingResponse,
   RankingSortBy,
+  SavedQueryItem,
   TimePreset,
 } from './types/api.ts';
 import {
@@ -54,6 +57,16 @@ import {
   reconcileFilterWithFacets,
 } from './utils/filters.ts';
 import { isSameLogRecord } from './utils/logDetail.ts';
+import {
+  buildShareableFilterURL,
+  buildShareableSearchParams,
+  copyTextToClipboard,
+  extractSavedQueryFilters,
+  loadSavedQueries,
+  parseShareableFilterSearch,
+  savedQueryFiltersToFilterState,
+  type ParsedShareableURLResult,
+} from './utils/savedQueries.ts';
 import './App.css';
 
 const PAGE_LIMIT = 50;
@@ -68,11 +81,31 @@ export default function App() {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
 
+  // 首次加载时解析 URL 分享链接中的白名单安全筛选参数（未登录时也会跨登录流程完整保留）
+  const initialParsedURLRef = useRef<ParsedShareableURLResult | null>(null);
+  if (initialParsedURLRef.current === null) {
+    const search = typeof window !== 'undefined' ? window.location.search : '';
+    initialParsedURLRef.current = parseShareableFilterSearch(search);
+  }
+
   // 共享筛选状态（直方图、方法排行、日志列表、分面下拉统一驱动）
-  const [filter, setFilter] = useState<FilterState>(() => createDefaultFilterState());
-  const [keywordDraft, setKeywordDraft] = useState('');
+  const [filter, setFilter] = useState<FilterState>(() => initialParsedURLRef.current!.filter);
+  const [keywordDraft, setKeywordDraft] = useState(
+    () => initialParsedURLRef.current!.filter.keyword,
+  );
   const [rankingSortBy, setRankingSortBy] = useState<RankingSortBy>('error');
   const [refreshTick, setRefreshTick] = useState(0);
+
+  // 已保存查询列表与弹窗/抽屉状态
+  const [savedQueries, setSavedQueries] = useState<SavedQueryItem[]>([]);
+  const [savedQueriesLoading, setSavedQueriesLoading] = useState(false);
+  const [savedQueriesError, setSavedQueriesError] = useState<string | null>(null);
+  const [saveQueryModalOpen, setSaveQueryModalOpen] = useState(false);
+  const [savedQueriesDrawerOpen, setSavedQueriesDrawerOpen] = useState(false);
+  const [savedActionNotice, setSavedActionNotice] = useState<string | null>(() =>
+    initialParsedURLRef.current!.hasFilterParams ? '已从分享链接恢复筛选条件' : null,
+  );
+  const savedNoticeTimerRef = useRef<number | null>(null);
 
   // 分面下拉候选项状态
   const [facets, setFacets] = useState<FacetsResponse | null>(null);
@@ -132,12 +165,46 @@ export default function App() {
     return () => controller.abort();
   }, [loadHealth]);
 
+  // 若初始 URL 含有非白名单参数（如敏感或未知字段），立即清理地址栏并保留合法筛选参数
+  useEffect(() => {
+    const parsed = initialParsedURLRef.current;
+    if (!parsed || !parsed.hasUnknownParams || typeof window === 'undefined') {
+      return;
+    }
+    const cleanURL = `${window.location.pathname}${parsed.sanitizedSearch}`;
+    window.history.replaceState(null, '', cleanURL);
+  }, []);
+
+  // 展示短暂的保存/分享操作提示
+  const showSavedNotice = useCallback((message: string) => {
+    setSavedActionNotice(message);
+    if (savedNoticeTimerRef.current !== null) {
+      window.clearTimeout(savedNoticeTimerRef.current);
+    }
+    savedNoticeTimerRef.current = window.setTimeout(() => {
+      setSavedActionNotice(null);
+      savedNoticeTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  // 组件卸载时清理提示定时器
+  useEffect(() => {
+    return () => {
+      if (savedNoticeTimerRef.current !== null) {
+        window.clearTimeout(savedNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
   // 注册全局 401 回调：任意受保护接口返回 401 时立即清理认证状态并回到登录页
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setSelectedLog(null);
       setAdminDrawerOpen(false);
       setChangePasswordOpen(false);
+      setSaveQueryModalOpen(false);
+      setSavedQueriesDrawerOpen(false);
+      setSavedQueries([]);
       setAuth((prev) => applyUnauthorizedReset(prev));
     });
     return () => setUnauthorizedHandler(null);
@@ -155,6 +222,32 @@ export default function App() {
   }, []);
 
   const isAuthenticated = auth.status === 'authenticated' && auth.user !== null;
+
+  // 拉取当前认证用户的已保存查询列表
+  const refreshSavedQueries = useCallback(async (signal?: AbortSignal) => {
+    setSavedQueriesLoading(true);
+    setSavedQueriesError(null);
+    const result = await loadSavedQueries(undefined, signal);
+    if (signal?.aborted) {
+      return;
+    }
+    setSavedQueriesLoading(false);
+    if (result.ok) {
+      setSavedQueries(result.items);
+    } else {
+      setSavedQueriesError(result.error);
+    }
+  }, []);
+
+  // 认证通过后自动加载当前用户的已保存查询
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+    const controller = new AbortController();
+    void refreshSavedQueries(controller.signal);
+    return () => controller.abort();
+  }, [isAuthenticated, refreshSavedQueries]);
 
   // 联动拉取分面下拉候选项，并自动清理不兼容的子级已选值
   useEffect(() => {
@@ -370,12 +463,59 @@ export default function App() {
     });
   }, [keywordDraft]);
 
-  // 重置所有筛选条件至默认 24h
+  // 重置所有筛选条件至默认 24h，并清理地址栏查询参数
   const handleReset = useCallback(() => {
     setKeywordDraft('');
     setSelectedLog(null);
     setFilter(createDefaultFilterState());
+    if (typeof window !== 'undefined' && window.location.search) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
   }, []);
+
+  // 应用已保存查询：恢复全部筛选字段、同步地址栏分享参数并立即触发刷新
+  const handleApplySavedQuery = useCallback(
+    (item: SavedQueryItem) => {
+      const restored = savedQueryFiltersToFilterState(item.filters);
+      setFilter(restored);
+      setKeywordDraft(restored.keyword);
+      setSelectedLog(null);
+      setRefreshTick((t) => t + 1);
+      if (typeof window !== 'undefined') {
+        const qs = buildShareableSearchParams(item.filters).toString();
+        const nextURL = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+        window.history.replaceState(null, '', nextURL);
+      }
+      showSavedNotice(`已应用保存查询「${item.name}」`);
+    },
+    [showSavedNotice],
+  );
+
+  // 保存新查询成功后立即前置写入列表并提示用户
+  const handleSavedQueryCreated = useCallback(
+    (item: SavedQueryItem) => {
+      setSavedQueries((prev) => [item, ...prev.filter((existing) => existing.id !== item.id)]);
+      showSavedNotice(`已保存查询「${item.name}」`);
+    },
+    [showSavedNotice],
+  );
+
+  // 删除已保存查询成功后从本地列表移除
+  const handleSavedQueryDeleted = useCallback((deletedId: number) => {
+    setSavedQueries((prev) => prev.filter((item) => item.id !== deletedId));
+  }, []);
+
+  // 复制当前筛选条件对应的安全分享链接
+  const handleCopyCurrentShareLink = useCallback(async () => {
+    const currentFilters = extractSavedQueryFilters(filter, keywordDraft);
+    const shareURL = buildShareableFilterURL(currentFilters);
+    const ok = await copyTextToClipboard(shareURL);
+    if (ok) {
+      showSavedNotice('已复制分享链接（仅包含安全筛选条件）');
+    } else {
+      showSavedNotice('复制失败，请检查浏览器剪贴板权限');
+    }
+  }, [filter, keywordDraft, showSavedNotice]);
 
   // 直方图单桶点击或连续拖选
   const handleSelectBuckets = useCallback(
@@ -441,6 +581,9 @@ export default function App() {
     setSelectedLog(null);
     setAdminDrawerOpen(false);
     setChangePasswordOpen(false);
+    setSaveQueryModalOpen(false);
+    setSavedQueriesDrawerOpen(false);
+    setSavedQueries([]);
     setLogs([]);
     setHistogram(null);
     setRanking(null);
@@ -495,6 +638,8 @@ export default function App() {
           facets={facets}
           facetsLoading={facetsLoading}
           searching={logsLoading || histogramLoading}
+          savedQueriesCount={savedQueries.length}
+          savedActionNotice={savedActionNotice}
           onKeywordDraftChange={setKeywordDraft}
           onPresetChange={handlePresetChange}
           onCustomTimeApply={handleCustomTimeApply}
@@ -502,6 +647,12 @@ export default function App() {
           onLevelChange={handleLevelChange}
           onSearchSubmit={handleSearchSubmit}
           onReset={handleReset}
+          onOpenSaveQuery={() => setSaveQueryModalOpen(true)}
+          onOpenSavedQueries={() => {
+            setSavedQueriesDrawerOpen(true);
+            void refreshSavedQueries();
+          }}
+          onCopyShareLink={() => void handleCopyCurrentShareLink()}
         />
 
         <MetricsAndHistogram
@@ -565,6 +716,28 @@ export default function App() {
         open={changePasswordOpen}
         user={auth.user}
         onClose={() => setChangePasswordOpen(false)}
+      />
+
+      <SaveQueryModal
+        open={saveQueryModalOpen}
+        filters={extractSavedQueryFilters(filter, keywordDraft)}
+        onClose={() => setSaveQueryModalOpen(false)}
+        onSaved={handleSavedQueryCreated}
+      />
+
+      <SavedQueriesDrawer
+        open={savedQueriesDrawerOpen}
+        items={savedQueries}
+        loading={savedQueriesLoading}
+        error={savedQueriesError}
+        onClose={() => setSavedQueriesDrawerOpen(false)}
+        onRefresh={() => void refreshSavedQueries()}
+        onOpenSaveModal={() => {
+          setSavedQueriesDrawerOpen(false);
+          setSaveQueryModalOpen(true);
+        }}
+        onApply={handleApplySavedQuery}
+        onDeleted={handleSavedQueryDeleted}
       />
     </div>
   );

@@ -95,8 +95,14 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	}
 
 	// 受保护的只读与写接口中间件组合：
-	// - requireViewerOrAdmin：仅允许已登录的 viewer 或 admin 访问日志查询接口，且强制 CSRF 校验。
+	// - requireViewerOrAdminRead：允许已登录的 viewer 或 admin 访问本人只读资源。
+	// - requireViewerOrAdminWrite：仅允许已登录的 viewer 或 admin 访问日志查询与保存查询写接口，且强制 CSRF 校验。
 	// - requireAdmin：仅允许已登录的 admin 访问管理类接口。
+	requireViewerOrAdminRead := func(h http.HandlerFunc) http.Handler {
+		return api.authMiddleware(
+			api.requireRole(store.RoleViewer, store.RoleAdmin)(h),
+		)
+	}
 	requireViewerOrAdminWrite := func(h http.HandlerFunc) http.Handler {
 		return api.authMiddleware(
 			api.requireRole(store.RoleViewer, store.RoleAdmin)(
@@ -134,6 +140,11 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	mux.Handle("POST /api/search/facets", requireViewerOrAdminWrite(api.handleSearchFacets))
 	mux.Handle("POST /api/search/histogram", requireViewerOrAdminWrite(api.handleSearchHistogram))
 	mux.Handle("POST /api/methods/ranking", requireViewerOrAdminWrite(api.handleMethodRanking))
+
+	// 已保存查询接口（按当前认证用户严格隔离，写接口强制 CSRF 校验）
+	mux.Handle("GET /api/saved-queries", requireViewerOrAdminRead(api.handleListSavedQueries))
+	mux.Handle("POST /api/saved-queries", requireViewerOrAdminWrite(api.handleCreateSavedQuery))
+	mux.Handle("DELETE /api/saved-queries/{id}", requireViewerOrAdminWrite(api.handleDeleteSavedQuery))
 
 	// 管理员专属接口（强制认证 + admin 角色，写接口附加 CSRF 校验）
 	mux.Handle("GET /api/admin/users", requireAdminRead(api.handleAdminListUsers))

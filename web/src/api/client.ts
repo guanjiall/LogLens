@@ -7,8 +7,11 @@ import type {
   AuthResponse,
   ChangePasswordRequest,
   ChangePasswordResponse,
+  CreateSavedQueryRequest,
+  CreateSavedQueryResponse,
   CreateUserRequest,
   CreateUserResponse,
+  DeleteSavedQueryResponse,
   FacetsRequest,
   FacetsResponse,
   HealthResponse,
@@ -21,6 +24,7 @@ import type {
   ResetPasswordResponse,
   RevokeSessionResponse,
   RevokeUserSessionsResponse,
+  SavedQueriesListResponse,
   SearchRequest,
   SearchResponse,
   UpdateUserStatusRequest,
@@ -348,6 +352,32 @@ export function revokeAdminUserSessions(
   return requestJSON<RevokeUserSessionsResponse>(
     'DELETE',
     `/api/admin/users/${userId}/sessions`,
+    undefined,
+    signal,
+  );
+}
+
+// 获取当前认证用户的已保存查询列表（GET /api/saved-queries）
+export function fetchSavedQueries(signal?: AbortSignal): Promise<SavedQueriesListResponse> {
+  return requestJSON<SavedQueriesListResponse>('GET', '/api/saved-queries', undefined, signal);
+}
+
+// 保存当前筛选条件为个人查询（POST /api/saved-queries）
+export function createSavedQuery(
+  payload: CreateSavedQueryRequest,
+  signal?: AbortSignal,
+): Promise<CreateSavedQueryResponse> {
+  return requestJSON<CreateSavedQueryResponse>('POST', '/api/saved-queries', payload, signal);
+}
+
+// 删除当前认证用户的指定已保存查询（DELETE /api/saved-queries/{id}）
+export function deleteSavedQuery(
+  id: number,
+  signal?: AbortSignal,
+): Promise<DeleteSavedQueryResponse> {
+  return requestJSON<DeleteSavedQueryResponse>(
+    'DELETE',
+    `/api/saved-queries/${id}`,
     undefined,
     signal,
   );
