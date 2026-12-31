@@ -22,6 +22,7 @@ import { MethodRankingPanel } from './components/MethodRankingPanel.tsx';
 import { MetricsAndHistogram } from './components/MetricsAndHistogram.tsx';
 import { SaveQueryModal } from './components/SaveQueryModal.tsx';
 import { SavedQueriesDrawer } from './components/SavedQueriesDrawer.tsx';
+import { StorageRetentionDrawer } from './components/StorageRetentionDrawer.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import type {
   AuthUser,
@@ -146,11 +147,12 @@ export default function App() {
   // 当前正在右侧抽屉查看的日志记录（支持从主表格或链路日志标签页无缝切换）
   const [selectedLog, setSelectedLog] = useState<LogItem | null>(null);
 
-  // 管理员控制台抽屉（用户管理/在线会话/审计日志）、采集健康抽屉、告警规则抽屉与个人修改密码弹窗开关状态
+  // 管理员控制台抽屉（用户管理/在线会话/审计日志）、采集健康抽屉、告警规则抽屉、存储与保留抽屉与个人修改密码弹窗开关状态
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [adminDrawerTab, setAdminDrawerTab] = useState<AdminTab>('users');
   const [ingestionHealthOpen, setIngestionHealthOpen] = useState(false);
   const [alertRulesOpen, setAlertRulesOpen] = useState(false);
+  const [storageRetentionOpen, setStorageRetentionOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   // 记录加载更多请求的取消控制器
@@ -672,6 +674,8 @@ export default function App() {
     setSelectedLog(null);
     setAdminDrawerOpen(false);
     setIngestionHealthOpen(false);
+    setAlertRulesOpen(false);
+    setStorageRetentionOpen(false);
     setChangePasswordOpen(false);
     setSaveQueryModalOpen(false);
     setSavedQueriesDrawerOpen(false);
@@ -715,9 +719,11 @@ export default function App() {
         loggingOut={loggingOut}
         ingestionHealthOpen={ingestionHealthOpen}
         alertRulesOpen={alertRulesOpen}
+        storageRetentionOpen={storageRetentionOpen}
         onRefreshHealth={() => loadHealth()}
         onOpenIngestionHealth={() => setIngestionHealthOpen((prev) => !prev)}
         onOpenAlertRules={() => setAlertRulesOpen((prev) => !prev)}
+        onOpenStorageRetention={() => setStorageRetentionOpen((prev) => !prev)}
         onOpenAdminPanel={() => {
           if (auth.user?.role === 'admin') {
             setAdminDrawerTab('users');
@@ -838,6 +844,11 @@ export default function App() {
         availableServices={(facets?.services ?? []).map((s) => s.value)}
         availableEnvs={(facets?.environments ?? []).map((e) => e.value)}
         onClose={() => setAlertRulesOpen(false)}
+      />
+
+      <StorageRetentionDrawer
+        open={storageRetentionOpen}
+        onClose={() => setStorageRetentionOpen(false)}
       />
 
       <ChangePasswordModal

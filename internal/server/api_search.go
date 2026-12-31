@@ -92,9 +92,13 @@ type apiHandler struct {
 	cookieSecure      string
 	loginLimiter      *loginRateLimiter
 	loginFailDelay    time.Duration
-	exportMaxRows     int
-	exportMaxBytes    int
-	alertEvaluator    *alert.Evaluator
+	exportMaxRows        int
+	exportMaxBytes       int
+	alertEvaluator       *alert.Evaluator
+	retentionPeriod      string
+	retentionSource      string
+	storageWarnBytes     int64
+	storageCapacityBytes int64
 }
 
 func (a *apiHandler) now() time.Time {

@@ -4516,3 +4516,389 @@
   }
 }
 
+/* ===========================
+   存储用量与保留策略只读抽屉样式
+   =========================== */
+
+.storage-nav-btn.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.storage-retention-drawer {
+  width: min(1080px, 95vw);
+}
+
+.storage-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.storage-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.storage-meta-sep {
+  margin: 0 6px;
+  color: #cbd5e1;
+}
+
+.storage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 20px 28px;
+}
+
+/* 容量预警只读横幅 */
+.storage-alert-banner {
+  border-radius: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.storage-alert-banner.level-healthy {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.storage-alert-banner.level-info {
+  background: #f0f9ff;
+  border-color: #bae6fd;
+  color: #0c4a6e;
+}
+
+.storage-alert-banner.level-warning {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.storage-alert-banner.level-critical {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.storage-alert-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.storage-alert-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.storage-alert-pill.level-healthy {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.storage-alert-pill.level-info {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.storage-alert-pill.level-warning {
+  background: #fde68a;
+  color: #92400e;
+}
+
+.storage-alert-pill.level-critical {
+  background: #fecaca;
+  color: #991b1b;
+}
+
+.storage-alert-title {
+  font-size: 14px;
+}
+
+.storage-alert-usage {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.storage-alert-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.storage-capacity-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.storage-capacity-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.1);
+  overflow: hidden;
+}
+
+.storage-capacity-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.storage-capacity-fill.level-healthy {
+  background: #10b981;
+}
+
+.storage-capacity-fill.level-info {
+  background: #0284c7;
+}
+
+.storage-capacity-fill.level-warning {
+  background: #f59e0b;
+}
+
+.storage-capacity-fill.level-critical {
+  background: #dc2626;
+}
+
+.storage-capacity-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.storage-alert-guidance {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.9;
+}
+
+/* 4 卡片汇总网格 */
+.storage-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.storage-retention-value {
+  color: #0369a1;
+}
+
+.storage-time-bounds {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.storage-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.storage-time-tag {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: var(--text-secondary);
+}
+
+.storage-time-val {
+  font-size: 11.5px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 区块标题与按服务占比表格 */
+.storage-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.storage-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.storage-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.storage-section-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.storage-empty-compact {
+  padding: 22px 16px;
+}
+
+.storage-service-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.storage-share-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 180px;
+}
+
+.storage-share-track {
+  flex: 1 1 auto;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.storage-share-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
+}
+
+.storage-share-pct {
+  width: 48px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+/* 按天日志量趋势柱状图 */
+.storage-trend-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.storage-trend-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-height: 168px;
+  padding: 16px 14px 10px;
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.storage-trend-col {
+  flex: 1 0 42px;
+  max-width: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.storage-trend-count {
+  font-size: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.storage-trend-bar-slot {
+  width: 100%;
+  height: 104px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: #f8fafc;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+
+.storage-trend-bar {
+  width: 100%;
+  max-width: 30px;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, #0ea5e9, #0369a1);
+  transition: height 0.2s ease;
+}
+
+.storage-trend-date {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.storage-trend-table-wrap {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* 保留策略说明区 */
+.storage-policy-box {
+  background: #f8fafc;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.storage-policy-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.storage-policy-list strong {
+  color: var(--text-primary);
+}
+
+@media (max-width: 900px) {
+  .storage-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .storage-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
