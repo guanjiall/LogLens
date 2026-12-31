@@ -1,7 +1,8 @@
-// 顶部管理栏组件：展示 LogLens 品牌、后端运行环境与健康状态（GET /api/health）、用户菜单（用户管理/修改密码）与退出登录操作
+// 顶部管理栏组件：展示 LogLens 品牌、后端运行环境与健康状态（GET /api/health）、用户菜单（用户管理/审计日志/修改密码）与退出登录操作
 
 import { useEffect, useRef, useState } from 'react';
 import type { AuthUser, HealthResponse } from '../types/api.ts';
+import { canAccessAuditLogs } from '../utils/auditLogs.ts';
 import { formatRoleLabel } from '../utils/auth.ts';
 
 interface TopBarProps {
@@ -12,6 +13,7 @@ interface TopBarProps {
   loggingOut: boolean;
   onRefreshHealth: () => void;
   onOpenAdminPanel: () => void;
+  onOpenAuditLogs: () => void;
   onOpenChangePassword: () => void;
   onLogout: () => void;
 }
@@ -24,6 +26,7 @@ export function TopBar({
   loggingOut,
   onRefreshHealth,
   onOpenAdminPanel,
+  onOpenAuditLogs,
   onOpenChangePassword,
   onLogout,
 }: TopBarProps) {
@@ -33,7 +36,7 @@ export function TopBar({
   const isHealthy = health?.status === 'ok' && !healthError;
   const runtimeEnv = health?.env || 'development';
   const avatarInitial = (user.username.trim()[0] || 'U').toUpperCase();
-  const isAdmin = user.role === 'admin';
+  const isAdmin = canAccessAuditLogs(user);
 
   // 点击菜单外部或按下 Escape 时自动收起用户下拉菜单
   useEffect(() => {
@@ -134,18 +137,32 @@ export function TopBar({
               </div>
 
               {isAdmin && (
-                <button
-                  type="button"
-                  className="user-dropdown-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenAdminPanel();
-                  }}
-                >
-                  <span>用户与会话管理</span>
-                  <span className="dropdown-item-badge">Admin</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="user-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAdminPanel();
+                    }}
+                  >
+                    <span>用户与会话管理</span>
+                    <span className="dropdown-item-badge">Admin</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="user-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAuditLogs();
+                    }}
+                  >
+                    <span>审计日志</span>
+                    <span className="dropdown-item-badge">Admin</span>
+                  </button>
+                </>
               )}
 
               <button

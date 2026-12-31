@@ -122,6 +122,53 @@ export interface RevokeUserSessionsResponse {
   revoked_current: boolean;
 }
 
+// 单条脱敏后的审计日志记录（GET /api/admin/audit-logs 返回项）
+export interface AdminAuditLogItem {
+  id: number;
+  actor: string;
+  actor_role: string;
+  action: string;
+  resource: string;
+  filter_summary: string;
+  details: string;
+  status_code: number;
+  result_count: number;
+  duration_ms: number;
+  error_code?: string;
+  created_at: string;
+}
+
+// 审计日志筛选项分面候选列表
+export interface AuditLogFacets {
+  actors: string[];
+  actions: string[];
+}
+
+// GET /api/admin/audit-logs 查询参数
+export interface AdminAuditLogsQuery {
+  actor?: string;
+  action?: string;
+  start?: string;
+  end?: string;
+  page?: number;
+  page_size?: number;
+  limit?: number;
+  offset?: number;
+}
+
+// GET /api/admin/audit-logs 分页响应体
+export interface AdminAuditLogsResponse {
+  items: AdminAuditLogItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  has_more: boolean;
+  facets: AuditLogFacets;
+}
+
 // 后端标准错误响应结构
 export interface APIErrorPayload {
   error: string;

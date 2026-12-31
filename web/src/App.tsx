@@ -10,7 +10,7 @@ import {
   isAbortError,
   setUnauthorizedHandler,
 } from './api/client.ts';
-import { AdminManagementDrawer } from './components/AdminManagementDrawer.tsx';
+import { AdminManagementDrawer, type AdminTab } from './components/AdminManagementDrawer.tsx';
 import { ChangePasswordModal } from './components/ChangePasswordModal.tsx';
 import { FilterBar } from './components/FilterBar.tsx';
 import { LogDetailDrawer } from './components/LogDetailDrawer.tsx';
@@ -141,8 +141,9 @@ export default function App() {
   // 当前正在右侧抽屉查看的日志记录（支持从主表格或链路日志标签页无缝切换）
   const [selectedLog, setSelectedLog] = useState<LogItem | null>(null);
 
-  // 管理员用户管理抽屉与个人修改密码弹窗开关状态
+  // 管理员控制台抽屉（用户管理/在线会话/审计日志）与个人修改密码弹窗开关状态
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
+  const [adminDrawerTab, setAdminDrawerTab] = useState<AdminTab>('users');
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   // 记录加载更多请求的取消控制器
@@ -693,6 +694,13 @@ export default function App() {
         onRefreshHealth={() => loadHealth()}
         onOpenAdminPanel={() => {
           if (auth.user?.role === 'admin') {
+            setAdminDrawerTab('users');
+            setAdminDrawerOpen(true);
+          }
+        }}
+        onOpenAuditLogs={() => {
+          if (auth.user?.role === 'admin') {
+            setAdminDrawerTab('audit');
             setAdminDrawerOpen(true);
           }
         }}
@@ -776,6 +784,7 @@ export default function App() {
       {auth.user.role === 'admin' && (
         <AdminManagementDrawer
           open={adminDrawerOpen}
+          initialTab={adminDrawerTab}
           currentUser={auth.user}
           onClose={() => setAdminDrawerOpen(false)}
           onCurrentSessionRevoked={() => {

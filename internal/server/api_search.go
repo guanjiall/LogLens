@@ -429,7 +429,7 @@ func (a *apiHandler) recordSearchAudit(
 		ActorRole:     role,
 		Action:        "logs.search",
 		Resource:      "/api/search",
-		FilterSummary: filterSummary,
+		FilterSummary: SanitizeAuditSummary(filterSummary),
 		StatusCode:    statusCode,
 		ResultCount:   resultCount,
 		DurationMS:    duration.Milliseconds(),
