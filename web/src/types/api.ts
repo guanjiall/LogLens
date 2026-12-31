@@ -659,3 +659,72 @@ export interface AlertHistoryResponse {
   total_pages: number;
   has_more: boolean;
 }
+
+// 链路完整性状态枚举
+export type TraceCompletenessStatus = 'complete' | 'warning' | 'incomplete' | 'empty';
+
+// 链路完整性提示编码枚举（无入口 / 无出口 / 断链）
+export type TraceCompletenessHintCode = 'missing_entry' | 'missing_exit' | 'broken_chain';
+
+// 单条链路完整性提示结构
+export interface TraceCompletenessHint {
+  code: TraceCompletenessHintCode | string;
+  label: string;
+  severity: 'warning' | 'error' | string;
+  message: string;
+  affected_span_ids?: string[];
+}
+
+// 链路完整性分析结论
+export interface TraceCompleteness {
+  status: TraceCompletenessStatus;
+  summary: string;
+  hints: TraceCompletenessHint[];
+}
+
+// Trace 瀑布图汇总统计
+export interface TraceSummary {
+  total_nodes: number;
+  span_count: number;
+  service_count: number;
+  error_count: number;
+  start_time?: string;
+  end_time?: string;
+  total_duration_ms: number;
+}
+
+// Trace 瀑布图单个时间轴节点
+export interface TraceWaterfallNode {
+  index: number;
+  _time: string;
+  _msg: string;
+  severity_text?: string;
+  'service.name'?: string;
+  'app.controller'?: string;
+  'app.controller_class'?: string;
+  'app.handler_method'?: string;
+  'http.route'?: string;
+  'http.request.method'?: string;
+  'http.response.status_code'?: number;
+  duration_ms?: number;
+  span_id?: string;
+  parent_span_id?: string;
+  request_id?: string;
+  'exception.type'?: string;
+  'code.filepath'?: string;
+  'code.lineno'?: number;
+  offset_ms: number;
+  depth: number;
+  is_root: boolean;
+  is_error: boolean;
+  log: LogItem;
+}
+
+// GET /api/traces/{traceId} 响应体
+export interface TraceWaterfallResponse {
+  trace_id: string;
+  summary: TraceSummary;
+  completeness: TraceCompleteness;
+  nodes: TraceWaterfallNode[];
+  took_ms: number;
+}

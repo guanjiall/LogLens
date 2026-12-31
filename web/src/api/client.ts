@@ -44,6 +44,7 @@ import type {
   SearchResponse,
   TestAlertRuleResponse,
   ToggleAlertRuleRequest,
+  TraceWaterfallResponse,
   UpdateUserStatusRequest,
   UpdateUserStatusResponse,
 } from '../types/api.ts';
@@ -612,4 +613,13 @@ export function fetchAlertHistory(
   const qs = params.toString();
   const path = qs ? `/api/alerts/history?${qs}` : '/api/alerts/history';
   return requestJSON<AlertHistoryResponse>('GET', path, undefined, signal);
+}
+
+// 查询指定 trace_id 的链路瀑布图与完整性提示（GET /api/traces/{traceId}；viewer 与 admin 均可访问）
+export function fetchTraceWaterfall(
+  traceId: string,
+  signal?: AbortSignal,
+): Promise<TraceWaterfallResponse> {
+  const encoded = encodeURIComponent(traceId.trim());
+  return requestJSON<TraceWaterfallResponse>('GET', `/api/traces/${encoded}`, undefined, signal);
 }

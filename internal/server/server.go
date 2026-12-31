@@ -165,6 +165,10 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	mux.Handle("POST /api/methods/ranking", requireViewerOrAdminWrite(api.handleMethodRanking))
 	mux.Handle("POST /api/analytics/data-quality", requireViewerOrAdminWrite(api.handleDataQuality))
 
+	// 链路追踪瀑布图与完整性分析只读接口（强制认证 + viewer/admin 角色）
+	mux.Handle("GET /api/traces/{traceId}", requireViewerOrAdminRead(api.handleGetTrace))
+	mux.Handle("GET /api/traces/{$}", requireViewerOrAdminRead(api.handleGetTrace))
+
 	// 已保存查询接口（按当前认证用户严格隔离，写接口强制 CSRF 校验）
 	mux.Handle("GET /api/saved-queries", requireViewerOrAdminRead(api.handleListSavedQueries))
 	mux.Handle("POST /api/saved-queries", requireViewerOrAdminWrite(api.handleCreateSavedQuery))
