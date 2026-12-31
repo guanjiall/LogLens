@@ -45,6 +45,10 @@ const (
 	MaxLimit     = 500
 	MaxOffset    = 10000
 
+	DefaultTraceLimit = 500
+	MaxTraceLimit     = 1000
+	maxTraceIDRunes   = 128
+
 	DefaultRankingLimit     = 20
 	MaxRankingLimit         = 100
 	maxRankingStatsRows     = 1000
@@ -583,6 +587,67 @@ func BuildAlertErrorStatsQuery(start, end time.Time, service, env string) (strin
 		`%s | stats count() as total, count() if (%s:in("ERROR", "FATAL")) as error_count`,
 		buildFilterExpr(nf),
 		FieldSeverity,
+	), nil
+}
+
+// ValidateTraceID 严格校验 trace_id 参数，拒绝空值、空白字符、控制字符及潜在 LogsQL 注入字符。
+// 仅允许字母、数字以及连字符（-）、下划线（_）、点号（.）、冒号（:）。
+func ValidateTraceID(raw string) (string, error) {
+	if raw == "" {
+		return "", &ValidationError{
+			Field:   "trace_id",
+			Message: "trace_id must not be empty",
+		}
+	}
+	if !utf8.ValidString(raw) {
+		return "", &ValidationError{
+			Field:   "trace_id",
+			Message: "trace_id must be valid UTF-8",
+		}
+	}
+	if utf8.RuneCountInString(raw) > maxTraceIDRunes {
+		return "", &ValidationError{
+			Field:   "trace_id",
+			Message: fmt.Sprintf("trace_id must not exceed %d characters", maxTraceIDRunes),
+		}
+	}
+	for _, r := range raw {
+		isAllowed := (r >= 'a' && r <= 'z') ||
+			(r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') ||
+			r == '-' || r == '_' || r == '.' || r == ':'
+		if !isAllowed {
+			return "", &ValidationError{
+				Field:   "trace_id",
+				Message: "trace_id contains invalid characters (allowed: letters, digits, '-', '_', '.', ':')",
+			}
+		}
+	}
+	return raw, nil
+}
+
+// BuildTraceQuery 构造按 trace_id 精确检索并按时间正序返回的 LogsQL 链路查询语句。
+func BuildTraceQuery(traceID string, limit int) (string, error) {
+	validID, err := ValidateTraceID(traceID)
+	if err != nil {
+		return "", err
+	}
+	if limit < 0 {
+		return "", &ValidationError{
+			Field:   "limit",
+			Message: "must be >= 0",
+		}
+	}
+	if limit == 0 {
+		limit = DefaultTraceLimit
+	} else if limit > MaxTraceLimit {
+		limit = MaxTraceLimit
+	}
+	return fmt.Sprintf(
+		"%s:=%s | sort by (_time asc) | limit %d",
+		FieldTraceID,
+		QuoteString(validID),
+		limit,
 	), nil
 }
 

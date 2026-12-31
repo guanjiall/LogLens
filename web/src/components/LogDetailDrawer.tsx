@@ -2,23 +2,21 @@
 // 包含错误定位与请求上下文头部，以及“请求/响应”、“异常堆栈”、“链路日志”、“全部字段”四个标签页
 
 import { useEffect, useMemo, useState } from 'react';
-import { fetchLogs, isAbortError } from '../api/client.ts';
-import type { LogItem } from '../types/api.ts';
+import { fetchTraceWaterfall, isAbortError } from '../api/client.ts';
+import type { LogItem, TraceWaterfallResponse } from '../types/api.ts';
 import {
-  formatControllerMethod,
   formatLogTimestamp,
   getSeverityVariant,
   getStatusVariant,
 } from '../utils/filters.ts';
 import {
-  buildTraceSearchRequest,
   copyTextToClipboard,
   extractAllFields,
   extractHttpSnapshots,
-  isSameLogRecord,
   parseStacktraceLines,
 } from '../utils/logDetail.ts';
 import { JsonTreeView } from './JsonTreeView.tsx';
+import { TraceWaterfallPanel, type TraceViewMode } from './TraceWaterfallPanel.tsx';
 
 export type DetailTabKey = 'http' | 'exception' | 'trace' | 'fields';
 
@@ -31,19 +29,18 @@ interface LogDetailDrawerProps {
 
 export function LogDetailDrawer({
   item,
-  activeTimeRange,
   onClose,
   onSelectLog,
 }: LogDetailDrawerProps) {
   const [activeTab, setActiveTab] = useState<DetailTabKey>('http');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // 链路日志状态（按 trace_id 复用 POST /api/search 正序拉取）
-  const [traceItems, setTraceItems] = useState<LogItem[]>([]);
-  const [traceTotal, setTraceTotal] = useState(0);
+  // Trace 瀑布图与链路完整性分析状态（调用 GET /api/traces/{traceId}）
+  const [traceData, setTraceData] = useState<TraceWaterfallResponse | null>(null);
   const [traceLoading, setTraceLoading] = useState(false);
   const [traceError, setTraceError] = useState<string | null>(null);
   const [traceRetryTick, setTraceRetryTick] = useState(0);
+  const [traceViewMode, setTraceViewMode] = useState<TraceViewMode>('waterfall');
 
   // 全部字段标签页检索与分类筛选
   const [fieldQuery, setFieldQuery] = useState('');
@@ -66,21 +63,13 @@ export function LogDetailDrawer({
   const currentTraceId = (item?.trace_id || '').trim();
   const currentItemTime = item?._time || '';
 
-  // 仅当 trace_id 变化或用户点击重试时拉取同一 trace_id 的按时间正序关联日志，
-  // 在同一链路的不同日志间切换时无需重复请求
+  // 仅当 trace_id 变化或用户点击刷新时调用 GET /api/traces/{traceId}，
+  // 在同一链路的不同日志节点间切换时无需重复请求
   useEffect(() => {
     if (!item || !currentTraceId) {
-      setTraceItems([]);
-      setTraceTotal(0);
+      setTraceData(null);
       setTraceError(null);
       setTraceLoading(false);
-      return;
-    }
-
-    const req = buildTraceSearchRequest(item, activeTimeRange, 200);
-    if (!req) {
-      setTraceItems([]);
-      setTraceTotal(0);
       return;
     }
 
@@ -88,16 +77,15 @@ export function LogDetailDrawer({
     setTraceLoading(true);
     setTraceError(null);
 
-    fetchLogs(req, controller.signal)
+    fetchTraceWaterfall(currentTraceId, controller.signal)
       .then((res) => {
-        setTraceItems(res.items);
-        setTraceTotal(res.total);
+        setTraceData(res);
       })
       .catch((err: unknown) => {
         if (isAbortError(err)) {
           return;
         }
-        setTraceError(err instanceof Error ? err.message : '链路日志加载失败');
+        setTraceError(err instanceof Error ? err.message : 'Trace 瀑布图加载失败');
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -297,13 +285,25 @@ export function LogDetailDrawer({
                   {item.trace_id || '-'}
                 </span>
                 {item.trace_id && (
-                  <button
-                    type="button"
-                    className={`mini-copy-btn ${copiedId === 'trace_id' ? 'copied' : ''}`}
-                    onClick={() => triggerCopy('trace_id', item.trace_id || '')}
-                  >
-                    {copiedId === 'trace_id' ? '已复制' : '复制'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className={`mini-copy-btn ${copiedId === 'trace_id' ? 'copied' : ''}`}
+                      onClick={() => triggerCopy('trace_id', item.trace_id || '')}
+                    >
+                      {copiedId === 'trace_id' ? '已复制' : '复制'}
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-waterfall-btn"
+                      onClick={() => {
+                        setTraceViewMode('waterfall');
+                        setActiveTab('trace');
+                      }}
+                    >
+                      查看瀑布图
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -356,9 +356,12 @@ export function LogDetailDrawer({
             className={`drawer-tab-btn ${activeTab === 'trace' ? 'active' : ''}`}
             onClick={() => setActiveTab('trace')}
           >
-            链路日志
-            {currentTraceId && traceItems.length > 0 && (
-              <span className="tab-count-badge mono">{traceItems.length}</span>
+            Trace 瀑布图
+            {currentTraceId && traceData && traceData.nodes.length > 0 && (
+              <span className="tab-count-badge mono">{traceData.nodes.length}</span>
+            )}
+            {currentTraceId && traceData && traceData.completeness.hints.length > 0 && (
+              <span className="tab-dot-warn" aria-label="存在链路完整性提示" />
             )}
           </button>
           <button
@@ -566,124 +569,21 @@ export function LogDetailDrawer({
             </div>
           )}
 
-          {/* Tab 3: 链路日志 */}
+          {/* Tab 3: Trace 瀑布图与链路完整性提示 */}
           {activeTab === 'trace' && (
-            <div className="trace-tab-content">
-              {!currentTraceId ? (
-                <div className="drawer-empty-state">
-                  <div className="empty-state-title">当前日志缺少 trace_id</div>
-                  <div className="empty-state-desc">
-                    该条日志未携带 <code className="mono">trace_id</code>，无法关联同链路上下游日志。
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="trace-toolbar">
-                    <div className="trace-toolbar-left">
-                      <span className="trace-toolbar-label">Trace ID</span>
-                      <code className="mono trace-toolbar-id">{currentTraceId}</code>
-                      <span className="panel-count-pill">
-                        共 {traceTotal > 0 ? traceTotal : traceItems.length} 条（按时间正序）
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-xs"
-                      disabled={traceLoading}
-                      onClick={() => setTraceRetryTick((t) => t + 1)}
-                    >
-                      {traceLoading ? '刷新中...' : '刷新链路'}
-                    </button>
-                  </div>
-
-                  {traceError ? (
-                    <div className="inline-state inline-error">
-                      <span>链路日志查询失败：{traceError}</span>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-xs"
-                        onClick={() => setTraceRetryTick((t) => t + 1)}
-                      >
-                        重试
-                      </button>
-                    </div>
-                  ) : traceLoading && traceItems.length === 0 ? (
-                    <div className="inline-state">正在按时间正序加载同 Trace 链路日志...</div>
-                  ) : traceItems.length === 0 ? (
-                    <div className="drawer-empty-state">
-                      <div className="empty-state-title">未查询到同 Trace 关联日志</div>
-                      <div className="empty-state-desc">
-                        在当前时间窗口内未检索到其他共享 <code className="mono">{currentTraceId}</code> 的日志记录。
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="trace-timeline" role="list" aria-label="同链路时间轴日志">
-                      {traceItems.map((traceLog, idx) => {
-                        const isCurrent = isSameLogRecord(traceLog, item);
-                        const tSev = getSeverityVariant(traceLog.severity_text);
-                        const tStatus = getStatusVariant(traceLog['http.response.status_code']);
-                        const handler = formatControllerMethod(
-                          traceLog['app.controller'],
-                          traceLog['app.handler_method'],
-                        );
-                        return (
-                          <button
-                            key={`${traceLog._time}-${traceLog.span_id || ''}-${idx}`}
-                            type="button"
-                            role="listitem"
-                            className={`trace-timeline-item ${isCurrent ? 'is-current' : ''} ${
-                              tSev === 'error' ? 'is-error' : ''
-                            }`}
-                            onClick={() => onSelectLog(traceLog)}
-                          >
-                            <div className="trace-step-rail" aria-hidden="true">
-                              <span className={`trace-node-dot dot-${tSev}`} />
-                              {idx < traceItems.length - 1 && <span className="trace-node-line" />}
-                            </div>
-                            <div className="trace-item-body">
-                              <div className="trace-item-top">
-                                <span className="mono trace-item-time">
-                                  {formatLogTimestamp(traceLog._time)}
-                                </span>
-                                <span className={`level-badge level-${tSev}`}>
-                                  {traceLog.severity_text || 'INFO'}
-                                </span>
-                                <span className="service-badge">
-                                  {traceLog['service.name'] || '-'}
-                                </span>
-                                <span className="mono trace-item-handler" title={handler}>
-                                  {handler}
-                                </span>
-                                {isCurrent && <span className="trace-current-tag">当前日志</span>}
-                                <span className="trace-item-metrics mono">
-                                  {typeof traceLog['http.response.status_code'] === 'number' && (
-                                    <span className={`status-code status-${tStatus}`}>
-                                      {traceLog['http.response.status_code']}
-                                    </span>
-                                  )}
-                                  {typeof traceLog.duration_ms === 'number' && (
-                                    <span className="trace-duration">{traceLog.duration_ms} ms</span>
-                                  )}
-                                </span>
-                              </div>
-                              <div className="trace-item-route mono">
-                                {traceLog['http.request.method'] && (
-                                  <span className="http-method-tag">
-                                    {traceLog['http.request.method']}
-                                  </span>
-                                )}
-                                <span>{traceLog['http.route'] || '-'}</span>
-                              </div>
-                              <div className="trace-item-msg">{traceLog._msg || '-'}</div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+            <TraceWaterfallPanel
+              traceId={currentTraceId}
+              currentItem={item}
+              data={traceData}
+              loading={traceLoading}
+              error={traceError}
+              viewMode={traceViewMode}
+              copiedTraceId={copiedId === 'trace_toolbar_id'}
+              onCopyTraceId={() => triggerCopy('trace_toolbar_id', currentTraceId)}
+              onViewModeChange={setTraceViewMode}
+              onRefresh={() => setTraceRetryTick((t) => t + 1)}
+              onSelectLog={onSelectLog}
+            />
           )}
 
           {/* Tab 4: 全部字段 */}
