@@ -47,6 +47,7 @@ func mustGenerateDummyBcryptHash() string {
 }
 
 type authContextKey struct{}
+type sessionContextKey struct{}
 
 // LoginRequest 定义 POST /api/auth/login 接口接收的 JSON 请求体。
 type LoginRequest struct {
@@ -61,6 +62,8 @@ type AuthUser struct {
 	DisplayName string     `json:"display_name"`
 	Role        string     `json:"role"`
 	Enabled     bool       `json:"enabled"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 }
 
@@ -116,6 +119,10 @@ func contextWithUser(ctx context.Context, u *store.User) context.Context {
 	return context.WithValue(ctx, authContextKey{}, u)
 }
 
+func contextWithSession(ctx context.Context, s *store.Session) context.Context {
+	return context.WithValue(ctx, sessionContextKey{}, s)
+}
+
 // authenticatedUserFromContext 从请求上下文中提取经过会话认证的真实用户。
 func authenticatedUserFromContext(ctx context.Context) (*store.User, bool) {
 	u, ok := ctx.Value(authContextKey{}).(*store.User)
@@ -125,6 +132,15 @@ func authenticatedUserFromContext(ctx context.Context) (*store.User, bool) {
 	return u, true
 }
 
+// authenticatedSessionFromContext 从请求上下文中提取当前请求关联的真实会话。
+func authenticatedSessionFromContext(ctx context.Context) (*store.Session, bool) {
+	s, ok := ctx.Value(sessionContextKey{}).(*store.Session)
+	if !ok || s == nil {
+		return nil, false
+	}
+	return s, true
+}
+
 func toAuthUser(u *store.User) AuthUser {
 	return AuthUser{
 		ID:          u.ID,
@@ -132,6 +148,8 @@ func toAuthUser(u *store.User) AuthUser {
 		DisplayName: u.DisplayName,
 		Role:        u.Role,
 		Enabled:     u.Enabled,
+		CreatedAt:   u.CreatedAt,
+		UpdatedAt:   u.UpdatedAt,
 		LastLoginAt: u.LastLoginAt,
 	}
 }
@@ -356,7 +374,9 @@ func (a *apiHandler) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		next.ServeHTTP(w, r.WithContext(contextWithUser(r.Context(), user)))
+		ctx := contextWithUser(r.Context(), user)
+		ctx = contextWithSession(ctx, sess)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -543,7 +563,15 @@ func (a *apiHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	expiresAt := now.Add(ttl)
 
-	if err := a.store.CreateSession(r.Context(), user.ID, HashSessionToken(rawSessionToken), now, expiresAt); err != nil {
+	if err := a.store.CreateSessionWithMeta(
+		r.Context(),
+		user.ID,
+		HashSessionToken(rawSessionToken),
+		ip,
+		truncateUserAgent(r.UserAgent()),
+		now,
+		expiresAt,
+	); err != nil {
 		a.logger.Error("failed to persist session", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "创建会话失败")
 		return
@@ -619,6 +647,17 @@ func (a *apiHandler) recordAuthAudit(
 	duration time.Duration,
 	errorCode string,
 ) {
+	a.recordAudit(ctx, actor, role, action, resource, "", statusCode, duration, errorCode)
+}
+
+// recordAudit 向 SQLite audit_logs 写入带脱敏摘要的认证/管理审计日志（严禁写入明文密码、令牌或令牌哈希）。
+func (a *apiHandler) recordAudit(
+	ctx context.Context,
+	actor, role, action, resource, summary string,
+	statusCode int,
+	duration time.Duration,
+	errorCode string,
+) {
 	if a.store == nil {
 		return
 	}
@@ -629,14 +668,23 @@ func (a *apiHandler) recordAuthAudit(
 	defer cancel()
 
 	if err := a.store.RecordAuditLog(auditCtx, store.AuditLogEntry{
-		Actor:      actor,
-		ActorRole:  role,
-		Action:     action,
-		Resource:   resource,
-		StatusCode: statusCode,
-		DurationMS: duration.Milliseconds(),
-		ErrorCode:  errorCode,
+		Actor:         actor,
+		ActorRole:     role,
+		Action:        action,
+		Resource:      resource,
+		FilterSummary: summary,
+		StatusCode:    statusCode,
+		DurationMS:    duration.Milliseconds(),
+		ErrorCode:     errorCode,
 	}); err != nil {
 		a.logger.Warn("failed to record auth audit log", "error", err, "action", action)
 	}
+}
+
+func truncateUserAgent(ua string) string {
+	ua = strings.TrimSpace(ua)
+	if len(ua) > 256 {
+		return ua[:256]
+	}
+	return ua
 }

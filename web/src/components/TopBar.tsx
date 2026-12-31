@@ -1,5 +1,6 @@
-// 顶部管理栏组件：展示 LogLens 品牌、后端运行环境与健康状态（GET /api/health）以及当前认证用户与退出登录操作
+// 顶部管理栏组件：展示 LogLens 品牌、后端运行环境与健康状态（GET /api/health）、用户菜单（用户管理/修改密码）与退出登录操作
 
+import { useEffect, useRef, useState } from 'react';
 import type { AuthUser, HealthResponse } from '../types/api.ts';
 import { formatRoleLabel } from '../utils/auth.ts';
 
@@ -10,6 +11,8 @@ interface TopBarProps {
   user: AuthUser;
   loggingOut: boolean;
   onRefreshHealth: () => void;
+  onOpenAdminPanel: () => void;
+  onOpenChangePassword: () => void;
   onLogout: () => void;
 }
 
@@ -20,11 +23,43 @@ export function TopBar({
   user,
   loggingOut,
   onRefreshHealth,
+  onOpenAdminPanel,
+  onOpenChangePassword,
   onLogout,
 }: TopBarProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
   const isHealthy = health?.status === 'ok' && !healthError;
   const runtimeEnv = health?.env || 'development';
   const avatarInitial = (user.username.trim()[0] || 'U').toUpperCase();
+  const isAdmin = user.role === 'admin';
+
+  // 点击菜单外部或按下 Escape 时自动收起用户下拉菜单
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(event.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   return (
     <header className="topbar" role="banner">
@@ -70,17 +105,80 @@ export function TopBar({
           </span>
         </button>
 
-        {/* 当前已认证用户信息（用户名 + 角色） */}
-        <div
-          className="topbar-chip user-badge"
-          title={`当前登录用户：${user.username}（${formatRoleLabel(user.role)}）`}
-        >
-          <span className="user-avatar" aria-hidden="true">{avatarInitial}</span>
-          <span className="user-name">{user.username}</span>
-          <span className={`user-role-tag role-${user.role}`}>{user.role}</span>
+        {/* 当前已认证用户菜单入口（包含管理员用户管理、修改密码与退出登录） */}
+        <div className="topbar-user-menu" ref={menuContainerRef}>
+          <button
+            type="button"
+            className={`topbar-chip user-badge user-menu-trigger ${menuOpen ? 'open' : ''}`}
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            title={`当前登录用户：${user.username}（${formatRoleLabel(user.role)}），点击展开账号菜单`}
+          >
+            <span className="user-avatar" aria-hidden="true">{avatarInitial}</span>
+            <span className="user-name">{user.username}</span>
+            <span className={`user-role-tag role-${user.role}`}>{user.role}</span>
+            <span className="user-menu-caret" aria-hidden="true">▾</span>
+          </button>
+
+          {menuOpen && (
+            <div className="user-dropdown-panel" role="menu" aria-label="账号与权限菜单">
+              <div className="user-dropdown-header">
+                <div className="user-dropdown-name mono">{user.username}</div>
+                <div className="user-dropdown-role">
+                  {user.display_name && user.display_name !== user.username
+                    ? `${user.display_name} · `
+                    : ''}
+                  {formatRoleLabel(user.role)}
+                </div>
+              </div>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="user-dropdown-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenAdminPanel();
+                  }}
+                >
+                  <span>用户与会话管理</span>
+                  <span className="dropdown-item-badge">Admin</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="user-dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenChangePassword();
+                }}
+              >
+                <span>修改密码</span>
+              </button>
+
+              <div className="user-dropdown-divider" />
+
+              <button
+                type="button"
+                className="user-dropdown-item danger"
+                role="menuitem"
+                disabled={loggingOut}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLogout();
+                }}
+              >
+                <span>{loggingOut ? '退出中...' : '退出登录'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* 退出登录按钮 */}
+        {/* 快捷退出登录按钮 */}
         <button
           type="button"
           className="topbar-chip logout-btn"

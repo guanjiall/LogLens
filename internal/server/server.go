@@ -110,16 +110,24 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	requireAdminRead := func(h http.HandlerFunc) http.Handler {
 		return api.authMiddleware(api.requireRole(store.RoleAdmin)(h))
 	}
+	requireAdminWrite := func(h http.HandlerFunc) http.Handler {
+		return api.authMiddleware(
+			api.requireRole(store.RoleAdmin)(
+				api.csrfMiddleware(true, h),
+			),
+		)
+	}
 
 	mux := http.NewServeMux()
 	// 公开健康检查接口（无需认证）
 	mux.HandleFunc("GET /healthz", healthHandler)
 	mux.HandleFunc("GET /api/health", healthHandler)
 
-	// 认证接口：登录接口公开（但拒绝跨站 Origin/Referer），登出与当前用户信息强制认证
+	// 认证接口：登录接口公开（但拒绝跨站 Origin/Referer），登出、当前用户信息与修改密码强制认证
 	mux.Handle("POST /api/auth/login", api.csrfMiddleware(false, http.HandlerFunc(api.handleLogin)))
 	mux.Handle("POST /api/auth/logout", requireAuthWrite(api.handleLogout))
 	mux.Handle("GET /api/auth/me", api.authMiddleware(http.HandlerFunc(api.handleMe)))
+	mux.Handle("POST /api/auth/change-password", requireAuthWrite(api.handleChangePassword))
 
 	// 日志查询与分析接口（强制认证 + viewer/admin 角色 + CSRF 校验）
 	mux.Handle("POST /api/search", requireViewerOrAdminWrite(api.handleSearch))
@@ -127,8 +135,14 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	mux.Handle("POST /api/search/histogram", requireViewerOrAdminWrite(api.handleSearchHistogram))
 	mux.Handle("POST /api/methods/ranking", requireViewerOrAdminWrite(api.handleMethodRanking))
 
-	// 管理员专属接口（强制认证 + admin 角色）
+	// 管理员专属接口（强制认证 + admin 角色，写接口附加 CSRF 校验）
 	mux.Handle("GET /api/admin/users", requireAdminRead(api.handleAdminListUsers))
+	mux.Handle("POST /api/admin/users", requireAdminWrite(api.handleAdminCreateUser))
+	mux.Handle("PATCH /api/admin/users/{id}/status", requireAdminWrite(api.handleAdminUpdateUserStatus))
+	mux.Handle("POST /api/admin/users/{id}/reset-password", requireAdminWrite(api.handleAdminResetPassword))
+	mux.Handle("DELETE /api/admin/users/{id}/sessions", requireAdminWrite(api.handleAdminRevokeUserSessions))
+	mux.Handle("GET /api/admin/sessions", requireAdminRead(api.handleAdminListSessions))
+	mux.Handle("DELETE /api/admin/sessions/{id}", requireAdminWrite(api.handleAdminRevokeSession))
 
 	// 其他所有未知 /api/* 路由同样要求认证：未认证返回 401，已认证返回 JSON 404，避免回退到 index.html。
 	mux.Handle("/api/", api.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

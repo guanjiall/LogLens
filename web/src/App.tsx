@@ -10,6 +10,8 @@ import {
   isAbortError,
   setUnauthorizedHandler,
 } from './api/client.ts';
+import { AdminManagementDrawer } from './components/AdminManagementDrawer.tsx';
+import { ChangePasswordModal } from './components/ChangePasswordModal.tsx';
 import { FilterBar } from './components/FilterBar.tsx';
 import { LogDetailDrawer } from './components/LogDetailDrawer.tsx';
 import { LogTable } from './components/LogTable.tsx';
@@ -98,6 +100,10 @@ export default function App() {
   // 当前正在右侧抽屉查看的日志记录（支持从主表格或链路日志标签页无缝切换）
   const [selectedLog, setSelectedLog] = useState<LogItem | null>(null);
 
+  // 管理员用户管理抽屉与个人修改密码弹窗开关状态
+  const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+
   // 记录加载更多请求的取消控制器
   const loadMoreAbortRef = useRef<AbortController | null>(null);
 
@@ -130,6 +136,8 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setSelectedLog(null);
+      setAdminDrawerOpen(false);
+      setChangePasswordOpen(false);
       setAuth((prev) => applyUnauthorizedReset(prev));
     });
     return () => setUnauthorizedHandler(null);
@@ -431,6 +439,8 @@ export default function App() {
     const nextState = await submitLogout();
     setLoggingOut(false);
     setSelectedLog(null);
+    setAdminDrawerOpen(false);
+    setChangePasswordOpen(false);
     setLogs([]);
     setHistogram(null);
     setRanking(null);
@@ -469,6 +479,12 @@ export default function App() {
         user={auth.user}
         loggingOut={loggingOut}
         onRefreshHealth={() => loadHealth()}
+        onOpenAdminPanel={() => {
+          if (auth.user?.role === 'admin') {
+            setAdminDrawerOpen(true);
+          }
+        }}
+        onOpenChangePassword={() => setChangePasswordOpen(true)}
         onLogout={handleLogout}
       />
 
@@ -529,6 +545,26 @@ export default function App() {
         activeTimeRange={activeTimeRange}
         onClose={() => setSelectedLog(null)}
         onSelectLog={setSelectedLog}
+      />
+
+      {auth.user.role === 'admin' && (
+        <AdminManagementDrawer
+          open={adminDrawerOpen}
+          currentUser={auth.user}
+          onClose={() => setAdminDrawerOpen(false)}
+          onCurrentSessionRevoked={() => {
+            setAdminDrawerOpen(false);
+            setChangePasswordOpen(false);
+            setSelectedLog(null);
+            setAuth((prev) => applyUnauthorizedReset(prev));
+          }}
+        />
+      )}
+
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        user={auth.user}
+        onClose={() => setChangePasswordOpen(false)}
       />
     </div>
   );
