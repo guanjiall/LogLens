@@ -13,9 +13,11 @@ interface TopBarProps {
   loggingOut: boolean;
   ingestionHealthOpen: boolean;
   alertRulesOpen: boolean;
+  storageRetentionOpen: boolean;
   onRefreshHealth: () => void;
   onOpenIngestionHealth: () => void;
   onOpenAlertRules: () => void;
+  onOpenStorageRetention: () => void;
   onOpenAdminPanel: () => void;
   onOpenAuditLogs: () => void;
   onOpenChangePassword: () => void;
@@ -30,9 +32,11 @@ export function TopBar({
   loggingOut,
   ingestionHealthOpen,
   alertRulesOpen,
+  storageRetentionOpen,
   onRefreshHealth,
   onOpenIngestionHealth,
   onOpenAlertRules,
+  onOpenStorageRetention,
   onOpenAdminPanel,
   onOpenAuditLogs,
   onOpenChangePassword,
@@ -132,6 +136,22 @@ export function TopBar({
             />
           </svg>
           <span>告警规则</span>
+        </button>
+
+        {/* 存储用量与保留策略只读入口按钮（viewer 与 admin 均可访问） */}
+        <button
+          type="button"
+          className={`topbar-chip storage-nav-btn ${storageRetentionOpen ? 'active' : ''}`}
+          onClick={onOpenStorageRetention}
+          aria-pressed={storageRetentionOpen}
+          title="只读查看存储用量、按服务占比、按天趋势与保留策略说明"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <ellipse cx="12" cy="6" rx="7" ry="3" stroke="currentColor" strokeWidth="2" />
+            <path d="M5 6V12C5 13.66 8.13 15 12 15C15.87 15 19 13.66 19 12V6" stroke="currentColor" strokeWidth="2" />
+            <path d="M5 12V18C5 19.66 8.13 21 12 21C15.87 21 19 19.66 19 18V12" stroke="currentColor" strokeWidth="2" />
+          </svg>
+          <span>存储与保留</span>
         </button>
 
         {/* 运行环境标识 */}

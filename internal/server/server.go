@@ -89,20 +89,33 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	if exportMaxBytes <= 0 {
 		exportMaxBytes = config.DefaultExportMaxBytes
 	}
+	retentionPeriod := strings.TrimSpace(cfg.RetentionPeriod)
+	retentionSource := "default"
+	if retentionPeriod == "" {
+		retentionPeriod = config.DefaultRetentionPeriod
+	} else if cfg.RetentionPeriodConfigured {
+		retentionSource = "env"
+	} else {
+		retentionSource = "config"
+	}
 
 	api := &apiHandler{
-		vl:                vlClient,
-		store:             deps.Store,
-		logger:            logger,
-		nowFn:             deps.Now,
-		trustProxyHeaders: cfg.TrustProxyHeaders,
-		sessionTTL:        sessionTTL,
-		cookieSecure:      cookieSecure,
-		loginLimiter:      newLoginRateLimiter(deps.LoginMaxFailures, deps.LoginWindow),
-		loginFailDelay:    loginFailDelay,
-		exportMaxRows:     exportMaxRows,
-		exportMaxBytes:    exportMaxBytes,
-		alertEvaluator:    deps.AlertEvaluator,
+		vl:                   vlClient,
+		store:                deps.Store,
+		logger:               logger,
+		nowFn:                deps.Now,
+		trustProxyHeaders:    cfg.TrustProxyHeaders,
+		sessionTTL:           sessionTTL,
+		cookieSecure:         cookieSecure,
+		loginLimiter:         newLoginRateLimiter(deps.LoginMaxFailures, deps.LoginWindow),
+		loginFailDelay:       loginFailDelay,
+		exportMaxRows:        exportMaxRows,
+		exportMaxBytes:       exportMaxBytes,
+		alertEvaluator:       deps.AlertEvaluator,
+		retentionPeriod:      retentionPeriod,
+		retentionSource:      retentionSource,
+		storageWarnBytes:     cfg.StorageWarnBytes,
+		storageCapacityBytes: cfg.StorageCapacityBytes,
 	}
 
 	// 健康检查处理器同时挂载在 /healthz（容器探针）与 /api/health（前端顶部状态栏）。
@@ -168,6 +181,9 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	// 链路追踪瀑布图与完整性分析只读接口（强制认证 + viewer/admin 角色）
 	mux.Handle("GET /api/traces/{traceId}", requireViewerOrAdminRead(api.handleGetTrace))
 	mux.Handle("GET /api/traces/{$}", requireViewerOrAdminRead(api.handleGetTrace))
+
+	// 存储用量与保留策略只读接口（强制认证 + viewer/admin 角色；严禁注册任何删除、清理或修改保留期的写路由）
+	mux.Handle("GET /api/storage/overview", requireViewerOrAdminRead(api.handleStorageOverview))
 
 	// 已保存查询接口（按当前认证用户严格隔离，写接口强制 CSRF 校验）
 	mux.Handle("GET /api/saved-queries", requireViewerOrAdminRead(api.handleListSavedQueries))

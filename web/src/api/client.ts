@@ -42,6 +42,8 @@ import type {
   SavedQueriesListResponse,
   SearchRequest,
   SearchResponse,
+  StorageOverviewResponse,
+  StorageWindow,
   TestAlertRuleResponse,
   ToggleAlertRuleRequest,
   TraceWaterfallResponse,
@@ -623,3 +625,19 @@ export function fetchTraceWaterfall(
   const encoded = encodeURIComponent(traceId.trim());
   return requestJSON<TraceWaterfallResponse>('GET', `/api/traces/${encoded}`, undefined, signal);
 }
+
+// 查询存储用量与保留策略只读概览（GET /api/storage/overview；viewer 与 admin 均可只读访问）
+export function fetchStorageOverview(
+  window: StorageWindow = '14d',
+  signal?: AbortSignal,
+): Promise<StorageOverviewResponse> {
+  const params = new URLSearchParams();
+  params.set('window', window);
+  return requestJSON<StorageOverviewResponse>(
+    'GET',
+    `/api/storage/overview?${params.toString()}`,
+    undefined,
+    signal,
+  );
+}
+

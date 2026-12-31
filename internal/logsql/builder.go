@@ -53,6 +53,11 @@ const (
 	MaxRankingLimit         = 100
 	maxRankingStatsRows     = 1000
 	maxDataQualityStatsRows = 1000
+	maxStorageServiceRows   = 200
+	maxStorageDayRows       = 31
+
+	DefaultStorageWindow = "14d"
+	MaxStorageWindowDays = 30
 
 	RankingSortError     = "error"
 	RankingSortErrorRate = "error_rate"
@@ -672,6 +677,91 @@ func BuildAlertKeywordCountQuery(start, end time.Time, service, env, keyword str
 		return "", err
 	}
 	return buildFilterExpr(nf) + " | stats count() as total", nil
+}
+
+// ResolveStorageWindow 解析并校验存储用量统计的时间窗口参数（支持 7d / 14d / 30d，默认 14d，最大 30d）。
+func ResolveStorageWindow(raw string, now time.Time) (string, time.Time, time.Time, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+
+	window := strings.ToLower(strings.TrimSpace(raw))
+	if window == "" {
+		window = DefaultStorageWindow
+	}
+
+	var days int
+	switch window {
+	case "7d":
+		days = 7
+	case "14d":
+		days = 14
+	case "30d":
+		days = 30
+	default:
+		return "", time.Time{}, time.Time{}, &ValidationError{
+			Field:   "window",
+			Message: fmt.Sprintf("unsupported storage window %q (allowed: 7d, 14d, 30d; max %dd)", window, MaxStorageWindowDays),
+		}
+	}
+
+	end := now
+	start := end.Add(-time.Duration(days) * 24 * time.Hour)
+	return window, start.UTC(), end.UTC(), nil
+}
+
+// BuildStorageTimeBoundsQuery 构造统计时间窗口内日志总量与最早/最新日志时间的安全 LogsQL 查询。
+func BuildStorageTimeBoundsQuery(start, end time.Time) (string, error) {
+	nf, err := NormalizeAndValidate(Filter{
+		Start: start,
+		End:   end,
+	}, end)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(
+		"%s | stats count() as total_logs, min(%s) as earliest_log_time, max(%s) as latest_log_time",
+		buildFilterExpr(nf),
+		FieldTime,
+		FieldTime,
+	), nil
+}
+
+// BuildStorageByServiceQuery 构造按服务名称（service.name）聚合日志量的安全 LogsQL 查询，按日志量降序返回。
+func BuildStorageByServiceQuery(start, end time.Time) (string, error) {
+	nf, err := NormalizeAndValidate(Filter{
+		Start: start,
+		End:   end,
+	}, end)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(
+		"%s | stats by (%s) count() as log_count | sort by (log_count desc) | limit %d",
+		buildFilterExpr(nf),
+		FieldService,
+		maxStorageServiceRows,
+	), nil
+}
+
+// BuildStorageByDayQuery 构造按天（_time:1d）聚合日志量趋势的安全 LogsQL 查询，按日期升序返回。
+func BuildStorageByDayQuery(start, end time.Time) (string, error) {
+	nf, err := NormalizeAndValidate(Filter{
+		Start: start,
+		End:   end,
+	}, end)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(
+		"%s | stats by (%s:1d) count() as log_count | sort by (%s asc) | limit %d",
+		buildFilterExpr(nf),
+		FieldTime,
+		FieldTime,
+		maxStorageDayRows,
+	), nil
 }
 
 func buildFilterExpr(f Filter) string {

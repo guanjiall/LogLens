@@ -326,3 +326,71 @@ func TestLoadExportLimitConfig(t *testing.T) {
 	})
 }
 
+func TestLoadStorageRetentionConfig(t *testing.T) {
+	t.Run("defaults and valid overrides", func(t *testing.T) {
+		t.Setenv("LOGLENS_RETENTION_PERIOD", "")
+		t.Setenv("LOGLENS_STORAGE_WARN_BYTES", "")
+		t.Setenv("LOGLENS_STORAGE_CAPACITY_BYTES", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() storage defaults unexpected error: %v", err)
+		}
+		if cfg.RetentionPeriod != DefaultRetentionPeriod {
+			t.Errorf("RetentionPeriod = %q, want %q", cfg.RetentionPeriod, DefaultRetentionPeriod)
+		}
+		if cfg.RetentionPeriodConfigured {
+			t.Errorf("RetentionPeriodConfigured = true, want false")
+		}
+		if cfg.StorageWarnBytes != DefaultStorageWarnBytes {
+			t.Errorf("StorageWarnBytes = %d, want %d", cfg.StorageWarnBytes, DefaultStorageWarnBytes)
+		}
+		if cfg.StorageCapacityBytes != DefaultStorageCapacityBytes {
+			t.Errorf("StorageCapacityBytes = %d, want %d", cfg.StorageCapacityBytes, DefaultStorageCapacityBytes)
+		}
+
+		t.Setenv("LOGLENS_RETENTION_PERIOD", "30d")
+		t.Setenv("LOGLENS_STORAGE_WARN_BYTES", "2147483648")
+		t.Setenv("LOGLENS_STORAGE_CAPACITY_BYTES", "4294967296")
+
+		cfg, err = Load()
+		if err != nil {
+			t.Fatalf("Load() storage overrides unexpected error: %v", err)
+		}
+		if cfg.RetentionPeriod != "30d" || !cfg.RetentionPeriodConfigured {
+			t.Errorf("unexpected RetentionPeriod=%q configured=%v", cfg.RetentionPeriod, cfg.RetentionPeriodConfigured)
+		}
+		if cfg.StorageWarnBytes != 2147483648 {
+			t.Errorf("StorageWarnBytes = %d, want 2147483648", cfg.StorageWarnBytes)
+		}
+		if cfg.StorageCapacityBytes != 4294967296 {
+			t.Errorf("StorageCapacityBytes = %d, want 4294967296", cfg.StorageCapacityBytes)
+		}
+	})
+
+	t.Run("rejects invalid retention and storage thresholds", func(t *testing.T) {
+		t.Setenv("LOGLENS_RETENTION_PERIOD", "0d")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for LOGLENS_RETENTION_PERIOD=0d")
+		}
+
+		t.Setenv("LOGLENS_RETENTION_PERIOD", "14d;rm -rf /")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for malformed LOGLENS_RETENTION_PERIOD")
+		}
+
+		t.Setenv("LOGLENS_RETENTION_PERIOD", "14d")
+		t.Setenv("LOGLENS_STORAGE_WARN_BYTES", "-1")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for negative LOGLENS_STORAGE_WARN_BYTES")
+		}
+
+		t.Setenv("LOGLENS_STORAGE_WARN_BYTES", "2000")
+		t.Setenv("LOGLENS_STORAGE_CAPACITY_BYTES", "1000")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when warn bytes exceed capacity bytes")
+		}
+	})
+}
+
+

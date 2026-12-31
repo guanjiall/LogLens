@@ -24,6 +24,9 @@ const (
 	DefaultExportMaxRows        = 2000
 	DefaultExportMaxBytes       = 10 * 1024 * 1024
 	DefaultAlertEvalInterval    = time.Minute
+	DefaultRetentionPeriod      = "14d"
+	DefaultStorageWarnBytes     = int64(8 * 1024 * 1024 * 1024)  // 8 GiB
+	DefaultStorageCapacityBytes = int64(10 * 1024 * 1024 * 1024) // 10 GiB
 	MaxQueryTimeout             = 5 * time.Minute
 	MaxAllowedConcurrentQueries = 1024
 	MaxSessionTTL               = 30 * 24 * time.Hour
@@ -59,6 +62,15 @@ type Config struct {
 	ExportMaxBytes int
 	// AlertEvalInterval 控制后台告警规则周期评估间隔；设置为 0 表示关闭后台自动评估。
 	AlertEvalInterval time.Duration
+	// RetentionPeriod 用于在存储与保留策略只读视图中展示当前 VictoriaLogs 保留周期（如 14d、30d）。
+	// 该字段仅用于只读展示，LogLens 不会修改 VictoriaLogs 服务端保留期配置。
+	RetentionPeriod string
+	// RetentionPeriodConfigured 标识 RetentionPeriod 是否通过环境变量显式配置。
+	RetentionPeriodConfigured bool
+	// StorageWarnBytes 控制存储容量预警阈值（字节）；设置为 0 表示不启用固定预警阈值。
+	StorageWarnBytes int64
+	// StorageCapacityBytes 控制存储容量参考上限（字节）；设置为 0 表示未配置容量上限。
+	StorageCapacityBytes int64
 }
 
 // Load 从环境变量加载配置，并为未设置的项应用安全默认值。
@@ -98,27 +110,48 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	retentionPeriod := DefaultRetentionPeriod
+	retentionConfigured := false
+	if rawRetention, ok := os.LookupEnv("LOGLENS_RETENTION_PERIOD"); ok && strings.TrimSpace(rawRetention) != "" {
+		retentionPeriod = strings.TrimSpace(rawRetention)
+		retentionConfigured = true
+	}
+
+	storageWarnBytes, err := envInt64OrDefault("LOGLENS_STORAGE_WARN_BYTES", DefaultStorageWarnBytes)
+	if err != nil {
+		return Config{}, err
+	}
+
+	storageCapacityBytes, err := envInt64OrDefault("LOGLENS_STORAGE_CAPACITY_BYTES", DefaultStorageCapacityBytes)
+	if err != nil {
+		return Config{}, err
+	}
+
 	adminPassword := ""
 	if rawPassword, ok := os.LookupEnv("LOGLENS_ADMIN_PASSWORD"); ok && strings.TrimSpace(rawPassword) != "" {
 		adminPassword = rawPassword
 	}
 
 	cfg := Config{
-		Addr:                 envOrDefault("LOGLENS_ADDR", DefaultAddr),
-		VictoriaLogsURL:      envOrDefault("LOGLENS_VICTORIALOGS_URL", DefaultVictoriaLogsURL),
-		SQLitePath:           envOrDefault("LOGLENS_SQLITE_PATH", DefaultSQLitePath),
-		LogLevel:             strings.ToLower(envOrDefault("LOGLENS_LOG_LEVEL", DefaultLogLevel)),
-		Env:                  strings.ToLower(envOrDefault("LOGLENS_ENV", DefaultEnv)),
-		QueryTimeout:         queryTimeout,
-		MaxConcurrentQueries: maxConcurrent,
-		TrustProxyHeaders:    trustProxyHeaders,
-		AdminUsername:        envOrDefault("LOGLENS_ADMIN_USERNAME", ""),
-		AdminPassword:        adminPassword,
-		SessionTTL:           sessionTTL,
-		CookieSecure:         strings.ToLower(envOrDefault("LOGLENS_COOKIE_SECURE", DefaultCookieSecure)),
-		ExportMaxRows:        exportMaxRows,
-		ExportMaxBytes:       exportMaxBytes,
-		AlertEvalInterval:    alertEvalInterval,
+		Addr:                      envOrDefault("LOGLENS_ADDR", DefaultAddr),
+		VictoriaLogsURL:           envOrDefault("LOGLENS_VICTORIALOGS_URL", DefaultVictoriaLogsURL),
+		SQLitePath:                envOrDefault("LOGLENS_SQLITE_PATH", DefaultSQLitePath),
+		LogLevel:                  strings.ToLower(envOrDefault("LOGLENS_LOG_LEVEL", DefaultLogLevel)),
+		Env:                       strings.ToLower(envOrDefault("LOGLENS_ENV", DefaultEnv)),
+		QueryTimeout:              queryTimeout,
+		MaxConcurrentQueries:      maxConcurrent,
+		TrustProxyHeaders:         trustProxyHeaders,
+		AdminUsername:             envOrDefault("LOGLENS_ADMIN_USERNAME", ""),
+		AdminPassword:             adminPassword,
+		SessionTTL:                sessionTTL,
+		CookieSecure:              strings.ToLower(envOrDefault("LOGLENS_COOKIE_SECURE", DefaultCookieSecure)),
+		ExportMaxRows:             exportMaxRows,
+		ExportMaxBytes:            exportMaxBytes,
+		AlertEvalInterval:         alertEvalInterval,
+		RetentionPeriod:           retentionPeriod,
+		RetentionPeriodConfigured: retentionConfigured,
+		StorageWarnBytes:          storageWarnBytes,
+		StorageCapacityBytes:      storageCapacityBytes,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -184,6 +217,24 @@ func (c Config) Validate() error {
 		return fmt.Errorf("LOGLENS_ALERT_EVAL_INTERVAL must be between 0s and %s, got %s", MaxAlertEvalInterval, c.AlertEvalInterval)
 	}
 
+	if strings.TrimSpace(c.RetentionPeriod) != "" {
+		if !isValidRetentionPeriod(c.RetentionPeriod) {
+			return fmt.Errorf("LOGLENS_RETENTION_PERIOD must be a valid VictoriaLogs retention period (e.g. 14d, 30d, 4w, 1y), got %q", c.RetentionPeriod)
+		}
+	}
+
+	if c.StorageWarnBytes < 0 {
+		return fmt.Errorf("LOGLENS_STORAGE_WARN_BYTES must be >= 0, got %d", c.StorageWarnBytes)
+	}
+
+	if c.StorageCapacityBytes < 0 {
+		return fmt.Errorf("LOGLENS_STORAGE_CAPACITY_BYTES must be >= 0, got %d", c.StorageCapacityBytes)
+	}
+
+	if c.StorageWarnBytes > 0 && c.StorageCapacityBytes > 0 && c.StorageWarnBytes > c.StorageCapacityBytes {
+		return fmt.Errorf("LOGLENS_STORAGE_WARN_BYTES (%d) must not exceed LOGLENS_STORAGE_CAPACITY_BYTES (%d)", c.StorageWarnBytes, c.StorageCapacityBytes)
+	}
+
 	return nil
 }
 
@@ -232,6 +283,36 @@ func envIntOrDefault(key string, fallback int) (int, error) {
 		return 0, fmt.Errorf("%s must be a valid integer, got %q: %w", key, val, err)
 	}
 	return n, nil
+}
+
+func envInt64OrDefault(key string, fallback int64) (int64, error) {
+	val, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(val) == "" {
+		return fallback, nil
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a valid 64-bit integer, got %q: %w", key, val, err)
+	}
+	return n, nil
+}
+
+// isValidRetentionPeriod 校验 VictoriaLogs 保留周期表达式格式（正整数加可选单位 h/d/w/y，或纯天数整数）。
+func isValidRetentionPeriod(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	last := s[len(s)-1]
+	numPart := s
+	if last == 'h' || last == 'd' || last == 'w' || last == 'y' {
+		numPart = s[:len(s)-1]
+	}
+	if numPart == "" {
+		return false
+	}
+	val, err := strconv.ParseInt(numPart, 10, 64)
+	return err == nil && val > 0
 }
 
 // envBoolOrDefault 严格按布尔值解析环境变量，非法值将返回校验错误。

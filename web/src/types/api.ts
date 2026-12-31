@@ -728,3 +728,61 @@ export interface TraceWaterfallResponse {
   nodes: TraceWaterfallNode[];
   took_ms: number;
 }
+
+// 存储用量与保留策略支持的时间窗口枚举（上限 30 天）
+export type StorageWindow = '7d' | '14d' | '30d';
+
+// 存储容量预警级别枚举（仅只读提示，不触发任何写操作）
+export type StorageCapacityLevel = 'healthy' | 'info' | 'warning' | 'critical';
+
+// 存储用量总览信息（来自 GET /api/storage/overview）
+export interface StorageOverviewSummary {
+  total_storage_bytes: number;
+  storage_measured: boolean;
+  storage_source: 'victorialogs_metrics' | 'estimated' | string;
+  free_disk_space_bytes?: number;
+  total_logs: number;
+  earliest_log_time: string;
+  latest_log_time: string;
+  retention_period: string;
+  retention_source: string;
+  retention_read_only_note: string;
+}
+
+// 按服务维度的日志量占比与归因字节数
+export interface StorageServiceItem {
+  service_name: string;
+  log_count: number;
+  share_percent: number;
+  estimated_bytes: number;
+}
+
+// 按天维度的日志量与占比趋势项
+export interface StorageDayItem {
+  date: string;
+  log_count: number;
+  share_percent: number;
+}
+
+// 只读容量预警提示结构
+export interface StorageCapacityAlert {
+  level: StorageCapacityLevel;
+  title: string;
+  message: string;
+  usage_percent?: number;
+  warn_bytes: number;
+  capacity_bytes: number;
+  guidance: string;
+}
+
+// GET /api/storage/overview 只读响应体
+export interface StorageOverviewResponse {
+  window: StorageWindow;
+  summary: StorageOverviewSummary;
+  capacity_alert: StorageCapacityAlert;
+  by_service: StorageServiceItem[];
+  by_day: StorageDayItem[];
+  took_ms: number;
+  time_range: TimeRangeMetadata;
+}
+
