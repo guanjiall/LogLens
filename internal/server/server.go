@@ -174,6 +174,7 @@ func NewHandlerWithDeps(cfg config.Config, webFS fs.FS, logger *slog.Logger, dep
 	mux.Handle("DELETE /api/admin/users/{id}/sessions", requireAdminWrite(api.handleAdminRevokeUserSessions))
 	mux.Handle("GET /api/admin/sessions", requireAdminRead(api.handleAdminListSessions))
 	mux.Handle("DELETE /api/admin/sessions/{id}", requireAdminWrite(api.handleAdminRevokeSession))
+	mux.Handle("GET /api/admin/audit-logs", requireAdminRead(api.handleAdminListAuditLogs))
 
 	// 其他所有未知 /api/* 路由同样要求认证：未认证返回 401，已认证返回 JSON 404，避免回退到 index.html。
 	mux.Handle("/api/", api.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

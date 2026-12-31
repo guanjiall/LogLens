@@ -2,6 +2,8 @@
 
 import type {
   APIErrorPayload,
+  AdminAuditLogsQuery,
+  AdminAuditLogsResponse,
   AdminSessionsResponse,
   AdminUsersResponse,
   AuthResponse,
@@ -436,6 +438,45 @@ export function revokeAdminUserSessions(
     undefined,
     signal,
   );
+}
+
+// 管理员分页查询已脱敏的审计日志（GET /api/admin/audit-logs，仅 admin 可访问）
+export function fetchAdminAuditLogs(
+  query: AdminAuditLogsQuery = {},
+  signal?: AbortSignal,
+): Promise<AdminAuditLogsResponse> {
+  const params = new URLSearchParams();
+  if (query.actor && query.actor.trim()) {
+    params.set('actor', query.actor.trim());
+  }
+  if (query.action && query.action.trim()) {
+    params.set('action', query.action.trim());
+  }
+  if (query.start && query.start.trim()) {
+    params.set('start', query.start.trim());
+  }
+  if (query.end && query.end.trim()) {
+    params.set('end', query.end.trim());
+  }
+  if (typeof query.page === 'number' && Number.isFinite(query.page) && query.page > 0) {
+    params.set('page', String(Math.floor(query.page)));
+  }
+  if (
+    typeof query.page_size === 'number' &&
+    Number.isFinite(query.page_size) &&
+    query.page_size > 0
+  ) {
+    params.set('page_size', String(Math.floor(query.page_size)));
+  }
+  if (typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0) {
+    params.set('limit', String(Math.floor(query.limit)));
+  }
+  if (typeof query.offset === 'number' && Number.isFinite(query.offset) && query.offset >= 0) {
+    params.set('offset', String(Math.floor(query.offset)));
+  }
+  const qs = params.toString();
+  const path = qs ? `/api/admin/audit-logs?${qs}` : '/api/admin/audit-logs';
+  return requestJSON<AdminAuditLogsResponse>('GET', path, undefined, signal);
 }
 
 // 获取当前认证用户的已保存查询列表（GET /api/saved-queries）

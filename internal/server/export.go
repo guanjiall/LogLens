@@ -624,7 +624,7 @@ func (a *apiHandler) recordExportAudit(
 		ActorRole:     role,
 		Action:        "logs.export",
 		Resource:      "/api/search/export",
-		FilterSummary: filterSummary,
+		FilterSummary: SanitizeAuditSummary(filterSummary),
 		StatusCode:    statusCode,
 		ResultCount:   resultCount,
 		DurationMS:    duration.Milliseconds(),

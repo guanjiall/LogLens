@@ -35,6 +35,7 @@ func TestAdmin_RBACAndUnauthenticatedAccess(t *testing.T) {
 		{http.MethodDelete, fmt.Sprintf("/api/admin/users/%d/sessions", viewer.ID), ""},
 		{http.MethodGet, "/api/admin/sessions", ""},
 		{http.MethodDelete, "/api/admin/sessions/1", ""},
+		{http.MethodGet, "/api/admin/audit-logs", ""},
 	}
 
 	for _, tc := range adminEndpoints {

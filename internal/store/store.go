@@ -195,6 +195,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_queries_user_name_unique
 	WHERE user_id IS NOT NULL;
 `,
 	},
+	{
+		version: 5,
+		name:    "audit_logs_query_indexes",
+		sql: `
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_id
+	ON audit_logs(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_created
+	ON audit_logs(actor, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created
+	ON audit_logs(action, created_at DESC, id DESC);
+`,
+	},
 }
 
 // Open 初始化位于 dbPath 的 SQLite 数据库，配置安全 pragma 参数，
@@ -820,6 +832,36 @@ func scanUserRow(scanner rowScanner) (*User, error) {
 	return &u, nil
 }
 
+// auditTimestampLayout 采用定宽 9 位纳秒 UTC 格式（兼容 time.RFC3339Nano），保证字典序与时间序完全一致。
+const auditTimestampLayout = "2006-01-02T15:04:05.000000000Z"
+
+// normalizedAuditCreatedAtExpr 将历史变长 RFC3339Nano 与定宽纳秒格式统一规范为 9 位小数 UTC 文本，
+// 确保 SQLite 在时间范围筛选与 created_at DESC 排序时不受 '.' 与 'Z' ASCII 序差异影响。
+const normalizedAuditCreatedAtExpr = `CASE
+	WHEN instr(created_at, '.') > 0 THEN
+		substr(created_at, 1, 19) || '.' || substr(rtrim(substr(created_at, 21), 'Z') || '000000000', 1, 9) || 'Z'
+	ELSE
+		substr(created_at, 1, 19) || '.000000000Z'
+END`
+
+// AuditLogQuery 定义审计日志多维筛选与分页查询参数。
+type AuditLogQuery struct {
+	Actor  string
+	Action string
+	Start  *time.Time
+	End    *time.Time
+	Limit  int
+	Offset int
+}
+
+// AuditLogQueryResult 定义审计日志分页查询结果与可用筛选项分面。
+type AuditLogQueryResult struct {
+	Items   []AuditLogEntry
+	Total   int
+	Actors  []string
+	Actions []string
+}
+
 // RecordAuditLog 向 SQLite 插入一条新的审计日志记录。
 func (s *Store) RecordAuditLog(ctx context.Context, entry AuditLogEntry) error {
 	if s == nil || s.db == nil {
@@ -849,12 +891,144 @@ INSERT INTO audit_logs (
 		entry.ResultCount,
 		entry.DurationMS,
 		entry.ErrorCode,
-		entry.CreatedAt.UTC().Format(time.RFC3339Nano),
+		entry.CreatedAt.UTC().Format(auditTimestampLayout),
 	)
 	if err != nil {
 		return fmt.Errorf("insert audit log: %w", err)
 	}
 	return nil
+}
+
+// QueryAuditLogs 按操作人、操作类型与时间范围分页查询审计日志（严格按 created_at DESC, id DESC 倒序）。
+func (s *Store) QueryAuditLogs(ctx context.Context, q AuditLogQuery) (*AuditLogQueryResult, error) {
+	if s == nil || s.db == nil {
+		return &AuditLogQueryResult{
+			Items:   []AuditLogEntry{},
+			Actors:  []string{},
+			Actions: []string{},
+		}, nil
+	}
+
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := q.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	conditions := make([]string, 0, 4)
+	args := make([]any, 0, 6)
+
+	if actor := strings.TrimSpace(q.Actor); actor != "" {
+		conditions = append(conditions, "actor = ?")
+		args = append(args, actor)
+	}
+	if action := strings.TrimSpace(q.Action); action != "" {
+		conditions = append(conditions, "action = ?")
+		args = append(args, action)
+	}
+	if q.Start != nil && !q.Start.IsZero() {
+		conditions = append(conditions, normalizedAuditCreatedAtExpr+" >= ?")
+		args = append(args, q.Start.UTC().Format(auditTimestampLayout))
+	}
+	if q.End != nil && !q.End.IsZero() {
+		conditions = append(conditions, normalizedAuditCreatedAtExpr+" <= ?")
+		args = append(args, q.End.UTC().Format(auditTimestampLayout))
+	}
+
+	whereClause := ""
+	if len(conditions) > 0 {
+		whereClause = " WHERE " + strings.Join(conditions, " AND ")
+	}
+
+	// 1. 统计符合筛选条件的审计日志总条数
+	var total int
+	countSQL := "SELECT COUNT(*) FROM audit_logs" + whereClause
+	if err := s.db.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+		return nil, fmt.Errorf("count audit logs: %w", err)
+	}
+
+	// 2. 按时间倒序与主键倒序分页查询明细
+	listSQL := `
+SELECT id, actor, actor_role, action, resource, filter_summary,
+       status_code, result_count, duration_ms, error_code, created_at
+FROM audit_logs` + whereClause + `
+ORDER BY ` + normalizedAuditCreatedAtExpr + ` DESC, id DESC
+LIMIT ? OFFSET ?`
+	listArgs := append(append([]any{}, args...), limit, offset)
+
+	rows, err := s.db.QueryContext(ctx, listSQL, listArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("query filtered audit logs: %w", err)
+	}
+	defer rows.Close()
+
+	entries := make([]AuditLogEntry, 0)
+	for rows.Next() {
+		var (
+			e         AuditLogEntry
+			createdAt string
+		)
+		if err := rows.Scan(
+			&e.ID, &e.Actor, &e.ActorRole, &e.Action, &e.Resource, &e.FilterSummary,
+			&e.StatusCode, &e.ResultCount, &e.DurationMS, &e.ErrorCode, &createdAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan audit log row: %w", err)
+		}
+		e.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
+		entries = append(entries, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filtered audit logs: %w", err)
+	}
+
+	// 3. 查询所有可选的操作人与操作类型分面，供前端筛选下拉框使用
+	actors, err := s.listDistinctAuditColumn(ctx, "actor")
+	if err != nil {
+		return nil, err
+	}
+	actions, err := s.listDistinctAuditColumn(ctx, "action")
+	if err != nil {
+		return nil, err
+	}
+
+	return &AuditLogQueryResult{
+		Items:   entries,
+		Total:   total,
+		Actors:  actors,
+		Actions: actions,
+	}, nil
+}
+
+func (s *Store) listDistinctAuditColumn(ctx context.Context, column string) ([]string, error) {
+	// 严格限定白名单列名，防止动态 SQL 拼接风险。
+	if column != "actor" && column != "action" {
+		return nil, fmt.Errorf("unsupported audit column %q", column)
+	}
+	query := fmt.Sprintf("SELECT DISTINCT %s FROM audit_logs WHERE %s != '' ORDER BY %s ASC", column, column, column)
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list distinct audit %s: %w", column, err)
+	}
+	defer rows.Close()
+
+	values := make([]string, 0)
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("scan distinct audit %s: %w", column, err)
+		}
+		values = append(values, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate distinct audit %s: %w", column, err)
+	}
+	return values, nil
 }
 
 // ListAuditLogs 返回最近的审计日志记录（按时间倒序）。

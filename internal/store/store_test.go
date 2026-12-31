@@ -306,3 +306,63 @@ func TestSavedQueriesCRUDAndUserIsolation(t *testing.T) {
 		t.Fatalf("unexpected listAAfter = %+v", listAAfter)
 	}
 }
+
+func TestQueryAuditLogsFilteringPaginationAndOrder(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open(:memory:) error: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	base := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
+
+	// 写入跨时间点与相同时间点的审计记录，验证时间筛选、分页和倒序
+	records := []AuditLogEntry{
+		{Actor: "alice", ActorRole: RoleViewer, Action: "logs.search", Resource: "/api/search", FilterSummary: "first", StatusCode: 200, CreatedAt: base},
+		{Actor: "alice", ActorRole: RoleViewer, Action: "logs.export", Resource: "/api/search/export", FilterSummary: "second-half-sec", StatusCode: 200, CreatedAt: base.Add(500 * time.Millisecond)},
+		{Actor: "bob", ActorRole: RoleAdmin, Action: "admin.user.create", Resource: "/api/admin/users", FilterSummary: "third-tie-a", StatusCode: 201, CreatedAt: base.Add(2 * time.Second)},
+		{Actor: "alice", ActorRole: RoleViewer, Action: "logs.search", Resource: "/api/search", FilterSummary: "fourth-tie-b", StatusCode: 200, CreatedAt: base.Add(2 * time.Second)},
+	}
+	for _, r := range records {
+		if err := st.RecordAuditLog(ctx, r); err != nil {
+			t.Fatalf("RecordAuditLog(%s): %v", r.FilterSummary, err)
+		}
+	}
+
+	// 验证全量倒序（created_at DESC, id DESC）与分面列表
+	allRes, err := st.QueryAuditLogs(ctx, AuditLogQuery{Limit: 10, Offset: 0})
+	if err != nil {
+		t.Fatalf("QueryAuditLogs(all): %v", err)
+	}
+	if allRes.Total != 4 || len(allRes.Items) != 4 {
+		t.Fatalf("got total=%d len=%d, want 4", allRes.Total, len(allRes.Items))
+	}
+	wantSummaries := []string{"fourth-tie-b", "third-tie-a", "second-half-sec", "first"}
+	for i, want := range wantSummaries {
+		if allRes.Items[i].FilterSummary != want {
+			t.Errorf("items[%d].FilterSummary = %q, want %q", i, allRes.Items[i].FilterSummary, want)
+		}
+	}
+	if len(allRes.Actors) != 2 || len(allRes.Actions) != 3 {
+		t.Errorf("unexpected facets actors=%v actions=%v", allRes.Actors, allRes.Actions)
+	}
+
+	// 验证时间范围 + actor 组合筛选与分页
+	start := base.Add(200 * time.Millisecond)
+	end := base.Add(2 * time.Second)
+	filtered, err := st.QueryAuditLogs(ctx, AuditLogQuery{
+		Actor:  "alice",
+		Start:  &start,
+		End:    &end,
+		Limit:  1,
+		Offset: 1,
+	})
+	if err != nil {
+		t.Fatalf("QueryAuditLogs(filtered): %v", err)
+	}
+	if filtered.Total != 2 || len(filtered.Items) != 1 || filtered.Items[0].FilterSummary != "second-half-sec" {
+		t.Fatalf("unexpected filtered page: total=%d items=%+v", filtered.Total, filtered.Items)
+	}
+}
+

@@ -1,4 +1,4 @@
-// 管理员用户与在线会话管理抽屉（仅 admin 角色可访问）
+// 管理员用户、在线会话与审计日志管理抽屉（仅 admin 角色可访问）
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AdminSessionItem, AuthRole, AuthUser } from '../types/api.ts';
@@ -14,11 +14,13 @@ import {
   toggleUserStatus,
 } from '../utils/admin.ts';
 import { formatRoleLabel } from '../utils/auth.ts';
+import { AuditLogsPanel } from './AuditLogsPanel.tsx';
 
-type AdminTab = 'users' | 'sessions';
+export type AdminTab = 'users' | 'sessions' | 'audit';
 
 interface AdminManagementDrawerProps {
   open: boolean;
+  initialTab?: AdminTab;
   currentUser: AuthUser;
   onClose: () => void;
   onCurrentSessionRevoked: () => void;
@@ -26,11 +28,13 @@ interface AdminManagementDrawerProps {
 
 export function AdminManagementDrawer({
   open,
+  initialTab = 'users',
   currentUser,
   onClose,
   onCurrentSessionRevoked,
 }: AdminManagementDrawerProps) {
-  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
+  const [auditTotal, setAuditTotal] = useState<number | null>(null);
 
   // 用户列表状态
   const [users, setUsers] = useState<AuthUser[]>([]);
@@ -87,16 +91,17 @@ export function AdminManagementDrawer({
     }
   }, []);
 
-  // 打开抽屉时同时加载用户列表与在线会话
+  // 打开抽屉时同步目标页签并加载用户列表与在线会话
   useEffect(() => {
     if (!open) {
       return;
     }
+    setActiveTab(initialTab);
     setActionError(null);
     setActionSuccess(null);
     void refreshUsers();
     void refreshSessions();
-  }, [open, refreshUsers, refreshSessions]);
+  }, [open, initialTab, refreshUsers, refreshSessions]);
 
   // 按 Escape 关闭子弹窗或抽屉
   useEffect(() => {
@@ -266,14 +271,14 @@ export function AdminManagementDrawer({
         {/* 抽屉顶部标题栏 */}
         <div className="drawer-header">
           <div className="drawer-title-row">
-            <span className="drawer-title">用户与会话管理</span>
+            <span className="drawer-title">管理控制台</span>
             <span className="drawer-env-pill">Admin Console</span>
           </div>
           <button
             type="button"
             className="drawer-close-btn"
             onClick={onClose}
-            aria-label="关闭用户与会话管理"
+            aria-label="关闭管理控制台"
             title="关闭 (Esc)"
           >
             ✕
@@ -301,6 +306,16 @@ export function AdminManagementDrawer({
           >
             在线会话
             <span className="admin-tab-count">{sessions.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'audit'}
+            className={`admin-tab-btn ${activeTab === 'audit' ? 'active' : ''}`}
+            onClick={() => setActiveTab('audit')}
+          >
+            审计日志
+            {auditTotal !== null && <span className="admin-tab-count">{auditTotal}</span>}
           </button>
         </div>
 
@@ -560,7 +575,7 @@ export function AdminManagementDrawer({
                 </div>
               )}
             </div>
-          ) : (
+          ) : activeTab === 'sessions' ? (
             <div className="admin-section">
               <div className="admin-toolbar">
                 <div className="admin-toolbar-meta">
@@ -666,6 +681,12 @@ export function AdminManagementDrawer({
                 </div>
               )}
             </div>
+          ) : (
+            <AuditLogsPanel
+              open={open}
+              active={activeTab === 'audit'}
+              onTotalChange={setAuditTotal}
+            />
           )}
         </div>
 
